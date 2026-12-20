@@ -362,3 +362,23 @@ export const SHOP_STOCK = [
   'decor_lantern',
   'decor_fence',
 ];
+
+export const DEFAULT_OPTIONS = {
+  chunkCulling: true,
+  lowPolyGeometry: true,
+  staticMatrixCache: true,
+  pixelScaleOpt: true,
+  fastShadowMap: true,
+  skipDistantSway: true,
+  particleLimitOpt: true,
+};
+
+export const OPTION_META = [
+  { key: 'chunkCulling', label: 'Chunk Distance Culling', desc: 'Hides off-screen forest chunks outside camera view (huge FPS boost).' },
+  { key: 'lowPolyGeometry', label: 'Optimized Geometry & Shared Materials', desc: 'Uses low-poly meshes and cached crop/foliage materials.' },
+  { key: 'staticMatrixCache', label: 'Static Matrix Freezing', desc: 'Skips per-frame matrix math on stationary trees, rocks, and crops.' },
+  { key: 'pixelScaleOpt', label: 'Crisp 1× Pixel Resolution', desc: 'Caps HiDPI scaling to 1.0× for sharp pixel art & 4× lower GPU load.' },
+  { key: 'fastShadowMap', label: 'Tight Fast Shadow Map', desc: 'Uses a viewport-fitted 1024px shadow map instead of 2048px.' },
+  { key: 'skipDistantSway', label: 'Local-Only Tree Sway', desc: 'Only sways trees close to the player instead of all 800+ trees.' },
+  { key: 'particleLimitOpt', label: 'Particle Cap & Weather Optimization', desc: 'Caps active particles to 55 and skips off-screen weather flakes.' },
+];

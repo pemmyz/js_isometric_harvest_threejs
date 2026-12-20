@@ -1,22 +1,27 @@
 import {
   BACKPACK_UPGRADES,
   CROPS,
+  DEFAULT_OPTIONS,
   ITEMS,
+  OPTION_META,
   SHOP_STOCK,
   TOOL_TIERS,
   UPGRADE_RECIPES,
 } from './Config.js';
 
 export class UIManager {
-  constructor(systems, atlas, audio) {
+  constructor(systems, atlas, audio, options = DEFAULT_OPTIONS) {
     this.systems = systems;
     this.atlas = atlas;
     this.audio = audio;
+    this.options = { ...DEFAULT_OPTIONS, ...options };
 
     this.inspectedSlot = null;
     this.shopTab = 'buy';
     this.onSleepConfirm = null;
     this.onManualSave = null;
+    this.onOptionsChange = null;
+    this._lastPrompt = null;
 
     this._bindEvents();
   }
@@ -24,6 +29,14 @@ export class UIManager {
   _bindEvents() {
     document.getElementById('btn-inventory').addEventListener('click', () => this.toggleInventory());
     document.getElementById('btn-shop').addEventListener('click', () => this.toggleShop());
+    document.getElementById('btn-options').addEventListener('click', () => this.toggleOptions());
+
+    document.getElementById('btn-options-reset').addEventListener('click', () => {
+      this.options = { ...DEFAULT_OPTIONS };
+      this.renderOptions();
+      if (this.onOptionsChange) this.onOptionsChange(this.options);
+      this.toast('All performance optimizations enabled!', 'good');
+    });
 
     document.getElementById('btn-audio').addEventListener('click', (e) => {
       const muted = this.audio.toggleMute();
@@ -66,6 +79,7 @@ export class UIManager {
       !document.getElementById('inventory-modal').classList.contains('hidden') ||
       !document.getElementById('shop-modal').classList.contains('hidden') ||
       !document.getElementById('sleep-modal').classList.contains('hidden') ||
+      !document.getElementById('options-modal').classList.contains('hidden') ||
       !document.getElementById('title-screen').classList.contains('hidden')
     );
   }
@@ -74,6 +88,7 @@ export class UIManager {
     document.getElementById('inventory-modal').classList.add('hidden');
     document.getElementById('shop-modal').classList.add('hidden');
     document.getElementById('sleep-modal').classList.add('hidden');
+    document.getElementById('options-modal').classList.add('hidden');
   }
 
   toggleInventory() {
@@ -107,11 +122,49 @@ export class UIManager {
     document.getElementById('sleep-modal').classList.remove('hidden');
   }
 
+  toggleOptions() {
+    const modal = document.getElementById('options-modal');
+    const willOpen = modal.classList.contains('hidden');
+    this.closeAllModals();
+    if (willOpen) {
+      modal.classList.remove('hidden');
+      this.renderOptions();
+    }
+  }
+
+  renderOptions() {
+    const list = document.getElementById('options-list');
+    list.innerHTML = '';
+    for (const meta of OPTION_META) {
+      const row = document.createElement('label');
+      row.className = 'option-row';
+      row.innerHTML = `
+        <div class="option-info">
+          <div class="option-title">${meta.label}</div>
+          <div class="option-desc">${meta.desc}</div>
+        </div>
+        <input class="option-toggle" type="checkbox" ${this.options[meta.key] ? 'checked' : ''} />
+      `;
+      row.querySelector('input').addEventListener('change', (e) => {
+        this.options[meta.key] = e.target.checked;
+        if (this.onOptionsChange) this.onOptionsChange(this.options);
+      });
+      list.appendChild(row);
+    }
+  }
+
+  updateFps(fps) {
+    const el = document.getElementById('options-fps');
+    if (el) el.textContent = `FPS: ${fps}`;
+  }
+
   setCarrying(flag) {
     document.getElementById('carry-badge').classList.toggle('hidden', !flag);
   }
 
   setContextPrompt(text) {
+    if (this._lastPrompt === text) return;
+    this._lastPrompt = text;
     const el = document.getElementById('context-prompt');
     if (!text) {
       el.classList.add('hidden');
@@ -167,7 +220,6 @@ export class UIManager {
     document.getElementById('weather-text').textContent =
       season.id === 'winter' ? 'Frosty' : 'Clear';
 
-    // Water gauge if watering can selected
     const sel = s.getSelectedItem();
     const waterWrap = document.getElementById('water-gauge-wrap');
     if (sel?.id === 'watering_can') {
@@ -478,7 +530,6 @@ export class UIManager {
         container.appendChild(row);
       }
 
-      // Backpack Upgrade Row
       const bpNext = BACKPACK_UPGRADES[this.systems.backpackLevel];
       const bpRow = document.createElement('div');
       bpRow.className = 'shop-row';

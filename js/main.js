@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { AudioManager } from './AudioManager.js';
+import { DEFAULT_OPTIONS } from './Config.js';
 import { GameSystems } from './GameSystems.js';
 import { PlayerController } from './PlayerController.js';
 import { SceneWorld } from './SceneWorld.js';
@@ -7,16 +8,33 @@ import { TextureAtlas } from './TextureAtlas.js';
 import { UIManager } from './UIManager.js';
 import { WorldState } from './WorldState.js';
 
+const OPTIONS_KEY = 'forest_furrows_options_v1';
+
+function loadOptions() {
+  try {
+    const raw = localStorage.getItem(OPTIONS_KEY);
+    return raw ? { ...DEFAULT_OPTIONS, ...JSON.parse(raw) } : { ...DEFAULT_OPTIONS };
+  } catch {
+    return { ...DEFAULT_OPTIONS };
+  }
+}
+
+let gameOptions = loadOptions();
+
 const container = document.getElementById('game-container');
 
 // 1. Three.js Renderer, Scene & Isometric Orthographic Camera
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 container.appendChild(renderer.domElement);
+
+function applyRendererQuality() {
+  renderer.setPixelRatio(gameOptions.pixelScaleOpt ? 1 : Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+applyRendererQuality();
 
 const scene = new THREE.Scene();
 
@@ -39,7 +57,7 @@ function updateCameraProjection() {
   camera.top = VIEW_SIZE;
   camera.bottom = -VIEW_SIZE;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  applyRendererQuality();
 }
 window.addEventListener('resize', updateCameraProjection);
 
@@ -50,11 +68,18 @@ const worldState = new WorldState();
 worldState.generateNewWorld();
 
 const systems = new GameSystems(worldState);
-const sceneWorld = new SceneWorld(scene, worldState, atlas);
+const sceneWorld = new SceneWorld(scene, worldState, atlas, gameOptions);
 sceneWorld.init();
 
-const ui = new UIManager(systems, atlas, audio);
+const ui = new UIManager(systems, atlas, audio, gameOptions);
 const player = new PlayerController(worldState, sceneWorld, systems, audio, ui);
+
+ui.onOptionsChange = (newOpts) => {
+  gameOptions = { ...newOpts };
+  localStorage.setItem(OPTIONS_KEY, JSON.stringify(gameOptions));
+  applyRendererQuality();
+  sceneWorld.applyOptions(gameOptions);
+};
 
 let gameStarted = false;
 const camTarget = new THREE.Vector3(player.wx, 0, player.wz);
@@ -140,6 +165,10 @@ window.addEventListener('keydown', (e) => {
     ui.toggleShop();
     return;
   }
+  if (e.code === 'KeyO') {
+    ui.toggleOptions();
+    return;
+  }
   if (e.code === 'KeyM') {
     const muted = audio.toggleMute();
     document.getElementById('btn-audio').textContent = muted ? '🔇' : '🔊';
@@ -212,11 +241,21 @@ const timer = new THREE.Timer();
 timer.connect(document);
 
 let hudTick = 0;
+let fpsFrames = 0;
+let fpsTimer = 0;
 
 renderer.setAnimationLoop(() => {
   timer.update();
   const dt = Math.min(0.05, timer.getDelta());
   const elapsed = timer.getElapsed();
+
+  fpsFrames++;
+  fpsTimer += dt;
+  if (fpsTimer >= 0.5) {
+    ui.updateFps(Math.round(fpsFrames / fpsTimer));
+    fpsFrames = 0;
+    fpsTimer = 0;
+  }
 
   const modalsOpen = !gameStarted || ui.isAnyModalOpen();
 

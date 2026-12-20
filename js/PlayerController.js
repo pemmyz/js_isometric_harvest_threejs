@@ -78,9 +78,8 @@ export class PlayerController {
     const dx = p.x - this.wx;
     const dz = p.z - this.wz;
     if (Math.abs(dx) < 0.05 && Math.abs(dz) < 0.05) return;
-    // Classify onto isometric screen axes
-    const sx = dx - dz; // screen X
-    const sy = dx + dz; // screen Y
+    const sx = dx - dz;
+    const sy = dx + dz;
     if (Math.abs(sx) > Math.abs(sy)) {
       this.dir = sx > 0 ? 3 : 1;
     } else {
@@ -97,10 +96,8 @@ export class PlayerController {
       return;
     }
 
-    // Update mouse hover raycast
     this._updateHover(camera);
 
-    // Handle action animation lock
     if (this.actionLock > 0) {
       this.actionLock = Math.max(0, this.actionLock - dt);
       this.animTime += dt;
@@ -108,7 +105,6 @@ export class PlayerController {
       return;
     }
 
-    // Read movement input (WASD + Arrows + Gamepad)
     let screenX = 0;
     let screenY = 0;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) screenX -= 1;
@@ -118,7 +114,6 @@ export class PlayerController {
 
     let running = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
 
-    // Optional Gamepad API support
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     const pad = pads && pads[0];
     if (pad) {
@@ -128,7 +123,7 @@ export class PlayerController {
         screenX += ax;
         screenY += ay;
       }
-      if (pad.buttons[2]?.pressed) running = true; // X / Square to run
+      if (pad.buttons[2]?.pressed) running = true;
       if (pad.buttons[0]?.pressed && this.gamepadActionCooldown <= 0) {
         this.gamepadActionCooldown = 0.26;
         this.performPrimaryAction(false);
@@ -139,8 +134,6 @@ export class PlayerController {
       }
     }
 
-    // Convert screen axes to isometric world XZ
-    // Screen Up (-Y) = (-1, -1); Screen Right (+X) = (+1, -1)
     let moveX = screenX + screenY;
     let moveZ = -screenX + screenY;
 
@@ -156,7 +149,6 @@ export class PlayerController {
       if (this._canStandAt(nextX, this.wz)) this.wx = nextX;
       if (this._canStandAt(this.wx, nextZ)) this.wz = nextZ;
 
-      // Update facing direction based on dominant screen input
       if (Math.abs(screenX) >= Math.abs(screenY)) {
         this.dir = screenX > 0 ? 3 : 1;
       } else {
@@ -181,10 +173,7 @@ export class PlayerController {
     this.animTime += dt;
     this.sceneWorld.updatePlayerVisual(this.wx, this.wz, this.dir, this.animName, this.animTime);
 
-    // Auto-collect nearby dropped items
     this._collectNearbyDrops();
-
-    // Update contextual prompt
     this._updateContextPrompt();
   }
 
@@ -322,7 +311,6 @@ export class PlayerController {
     const target = this._getTargetCoords(true);
     const tile = this.world.getTile(target.gx, target.gz);
 
-    // 1. Throwing or dropping carried stone
     if (this.carryingStone) {
       if (tile && (tile.isPond || this.world.isNearPond(pg.gx, pg.gz))) {
         const pondTile = tile.isPond ? tile : this._findAdjacentPond(pg.gx, pg.gz);
@@ -331,7 +319,6 @@ export class PlayerController {
           return;
         }
       }
-      // Put stone back into bag or drop
       this.carryingStone = false;
       this.ui.setCarrying(false);
       if (this.systems.addItem('stone', 1) === 0) {
@@ -343,7 +330,6 @@ export class PlayerController {
       return;
     }
 
-    // 2. Cabin / Merchant Bin
     if (this.world.isNearCabin(pg.gx, pg.gz)) {
       this.ui.openSleepModal();
       return;
@@ -353,13 +339,11 @@ export class PlayerController {
       return;
     }
 
-    // 3. Harvest mature crop
     if (tile?.crop && tile.crop.stage >= 4) {
       this._harvestTile(tile);
       return;
     }
 
-    // 4. Pick up small rock to carry
     if (tile?.rock && tile.rock.type === 'small') {
       tile.rock = null;
       this.sceneWorld.syncTileObject(tile);
@@ -370,7 +354,6 @@ export class PlayerController {
       return;
     }
 
-    // 5. Toss stone from quickbar if facing pond
     const sel = this.systems.getSelectedItem();
     if (sel?.id === 'stone' && tile?.isPond) {
       this.systems.consumeItem('stone', 1);
@@ -379,7 +362,6 @@ export class PlayerController {
       return;
     }
 
-    // 6. Eat held food/crop
     if (sel && (sel.type === 'food' || sel.type === 'crop')) {
       this.systems.eatItem(sel.id);
       this.audio.play('eat');
@@ -424,7 +406,6 @@ export class PlayerController {
     const tile = this.world.getTile(target.gx, target.gz);
     if (!tile) return;
 
-    // Carrying stone -> throw if pond, else remind
     if (this.carryingStone) {
       if (tile.isPond) {
         this._throwCarriedStone(tile);
@@ -434,7 +415,6 @@ export class PlayerController {
       return;
     }
 
-    // Harvest takes priority on mature crops
     if (tile.crop && tile.crop.stage >= 4) {
       this._harvestTile(tile);
       return;
@@ -495,7 +475,7 @@ export class PlayerController {
     const stats = TOOL_TIERS[tier];
 
     if (toolId === 'watering_can') {
-      if (tile.isPond || this.world.isNearPond(this.getGridPos().gx, this.getGridPos().gz) && tile.isPond) {
+      if (tile.isPond) {
         this.systems.waterLevel = stats.waterCap;
         this.audio.play('water');
         this.actionLock = 0.28;
@@ -562,6 +542,7 @@ export class PlayerController {
           }
           tile.tree.stumpHp -= stats.power;
           tile.tree.hitFlash = 1;
+          this.sceneWorld.markTreeActive(tile);
           this.audio.play('chop');
           this.sceneWorld.spawnParticles(tile.gx, tile.gz, 0xb8844c, 7, 2.2, 0.35);
           if (tile.tree.stumpHp <= 0) {
@@ -575,6 +556,7 @@ export class PlayerController {
         } else {
           tile.tree.hp -= stats.power;
           tile.tree.hitFlash = 1;
+          this.sceneWorld.markTreeActive(tile);
           this.audio.play('chop');
           this.sceneWorld.spawnParticles(tile.gx, tile.gz, 0xd4a468, 8, 2.5, 0.6);
           if (tile.tree.hp <= 0) {

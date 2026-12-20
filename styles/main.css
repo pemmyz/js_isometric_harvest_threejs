@@ -79,7 +79,7 @@ body {
 .hud-top-right {
   top: 14px;
   right: 14px;
-  min-width: 230px;
+  min-width: 240px;
   text-align: right;
 }
 
@@ -385,7 +385,7 @@ body {
 }
 
 /* =========================
-   Modals (Inventory / Shop / Sleep)
+   Modals (Inventory / Shop / Sleep / Options)
    ========================= */
 .modal {
   position: fixed;
@@ -637,6 +637,59 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* =========================
+   Options Modal & FPS Pill
+   ========================= */
+.fps-pill {
+  background: var(--wood-dark);
+  color: #7ee87e;
+  border: 2px solid var(--wood-light);
+  padding: 2px 8px;
+  border-radius: 3px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.options-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.option-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--parchment-dark);
+  border: 2px solid var(--wood-light);
+  border-radius: 4px;
+  padding: 9px 12px;
+  cursor: pointer;
+}
+
+.option-row:hover {
+  background: #fbf1d8;
+}
+
+.option-title {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.option-desc {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.option-toggle {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--accent-green);
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 /* =========================
