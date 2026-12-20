@@ -1167,7 +1167,7 @@ export class SceneWorld {
         if (!tile?.tree || tile.tree.isStump || this.activeTrees.has(tile)) continue;
         const obj = this.tileObjects.get(tile.gz * this.world.size + tile.gx);
         if (!obj) continue;
-        obj.rotation.z = Math.sin(elapsed * 1.3 + tile.gx * 0.7 + tile.gz * 0.5) * 0.018;
+        obj.rotation.z = Math.sin(elapsed * 1.3 + tile.gx * 0.7 + tile.gz * 0.5) * 0.036;
         if (this.options.staticMatrixCache) {
           obj.updateMatrix();
           obj.matrixWorldNeedsUpdate = true;
