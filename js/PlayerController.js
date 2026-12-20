@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   CROPS,
+  DEFAULT_BOT_SETTINGS,
   ITEMS,
   ROCK_TYPES,
   TILE_STATE,
@@ -42,9 +43,12 @@ export class PlayerController {
     this.gamepadCursorActive = false;
     this.gamepadCursorEl = document.getElementById('gamepad-cursor');
 
-    // Bot Mode (6x6 automated clearing & farming)
+    // Bot Mode (configurable & stays active until explicitly turned off)
+    this.botSettings = { ...DEFAULT_BOT_SETTINGS };
     this.botOrigin = null;
     this.botActionCooldown = 0;
+    this.botStatus = 'Off';
+    this.botSkipTiles = new Map();
 
     // Co-op Player 2 state
     this.p2 = {
@@ -84,17 +88,42 @@ export class PlayerController {
     this.systems.options = this.options;
 
     if (this.options.botMode && !prevBot) {
-      const pg = this.getGridPos();
-      this.botOrigin = {
-        gx: Math.max(1, Math.min(WORLD_SIZE - 7, pg.gx - 3)),
-        gz: Math.max(1, Math.min(WORLD_SIZE - 7, pg.gz - 3)),
-      };
-      this.ui.toast('Bot Mode ON: Clearing 6×6 grid into farmland...', 'good');
+      this.recenterBotOrigin(false);
+      this.botStatus = 'Starting...';
+      this.ui.toast('Bot Mode ON — runs until you turn it off.', 'good');
     } else if (!this.options.botMode && prevBot) {
       this.botOrigin = null;
+      this.botSkipTiles.clear();
       this.path = [];
       this.moveTarget = null;
+      this.botStatus = 'Off';
+      this.sceneWorld.setWalkMarker(0, 0, false);
       this.ui.toast('Bot Mode OFF.');
+    }
+  }
+
+  setBotSettings(settings) {
+    this.botSettings = { ...DEFAULT_BOT_SETTINGS, ...settings };
+    this.botSkipTiles.clear();
+    if (this.options.botMode && !this.botOrigin) {
+      this.recenterBotOrigin(false);
+    }
+  }
+
+  recenterBotOrigin(showToast = true) {
+    const pg = this.getGridPos();
+    const size = this.botSettings.gridSize > 0 ? this.botSettings.gridSize : 6;
+    const half = Math.floor(size / 2);
+    this.botOrigin = {
+      gx: Math.max(0, Math.min(WORLD_SIZE - size, pg.gx - half)),
+      gz: Math.max(0, Math.min(WORLD_SIZE - size, pg.gz - half)),
+    };
+    this.botSkipTiles.clear();
+    this.path = [];
+    this.moveTarget = null;
+    if (showToast) {
+      const label = this.botSettings.gridSize > 0 ? `${size}×${size}` : 'Full Map';
+      this.ui.toast(`Bot area centered here (${label}).`, 'good');
     }
   }
 
@@ -304,6 +333,8 @@ export class PlayerController {
     this.carryingStone = false;
     this.path = [];
     this.moveTarget = null;
+    this.botSkipTiles.clear();
+    if (this.options.botMode) this.botOrigin = null;
     this.lastClickedTile = null;
     this.sceneWorld.setFocusTile(0, 0, false);
     this.actionLock = 0;
@@ -500,6 +531,7 @@ export class PlayerController {
 
     // Handle Cozy Cabin Interior separately
     if (this.inInterior) {
+      if (this.options.botMode) this.botStatus = 'Paused (inside cabin)';
       this._updateInterior(dt);
       this.sceneWorld.updatePlayer2Visual(false);
       return;
@@ -533,8 +565,9 @@ export class PlayerController {
       return;
     }
 
-    // Automated 6x6 Bot Mode
-    if (this.options.botMode && this.botOrigin && this.botActionCooldown <= 0) {
+    // Automated Bot Mode (stays ON until explicitly turned off)
+    if (this.options.botMode && this.botActionCooldown <= 0) {
+      if (!this.botOrigin) this.recenterBotOrigin(false);
       this._updateBotMode();
     }
 
@@ -627,6 +660,12 @@ export class PlayerController {
           if (this.moveTarget) {
             this.moveTarget.stuckTimer = (this.moveTarget.stuckTimer || 0) + dt;
             if (this.moveTarget.stuckTimer > 0.35) {
+              if (this.options.botMode && this.moveTarget.gx !== undefined) {
+                this.botSkipTiles.set(
+                  `${this.moveTarget.gx},${this.moveTarget.gz}`,
+                  performance.now() + 10000
+                );
+              }
               this.path = [];
               this.moveTarget = null;
               this.sceneWorld.setWalkMarker(0, 0, false);
@@ -795,71 +834,182 @@ export class PlayerController {
     }
   }
 
-  _updateBotMode() {
-    if (this.path.length > 0 || this.moveTarget) return;
+  _findInSeasonSeedId() {
+    const seasonId = this.systems.getCurrentSeason().id;
+    for (const slot of this.systems.slots) {
+      if (!slot) continue;
+      const def = ITEMS[slot.itemId];
+      if (def?.type !== 'seed') continue;
+      const crop = CROPS[def.cropId];
+      if (crop && crop.seasons.includes(seasonId)) {
+        return slot.itemId;
+      }
+    }
+    return null;
+  }
 
-    const { gx: ox, gz: oz } = this.botOrigin;
-    const pg = this.getGridPos();
+  _findNearestPondTile(pg) {
+    let best = null;
+    let bestDist = Infinity;
+    for (const tile of this.world.tiles) {
+      if (!tile.isPond) continue;
+      const d = Math.hypot(tile.gx - pg.gx, tile.gz - pg.gz);
+      if (d < bestDist) {
+        bestDist = d;
+        best = tile;
+      }
+    }
+    return best;
+  }
+
+  _evaluateBotTile(tile, seedId, now) {
+    if (!tile || tile.isCabin || tile.isShippingBin || tile.isPond) return null;
+    const skipUntil = this.botSkipTiles.get(`${tile.gx},${tile.gz}`);
+    if (skipUntil && skipUntil > now) return null;
+    if (skipUntil) this.botSkipTiles.delete(`${tile.gx},${tile.gz}`);
+
+    const cfg = this.botSettings;
+
+    if (cfg.autoHarvest && tile.crop && tile.crop.stage >= 4) {
+      return { gx: tile.gx, gz: tile.gz, action: 'harvest', label: 'Harvesting crop' };
+    }
+    if (cfg.autoWater) {
+      const needsWater =
+        tile.state === TILE_STATE.HOED ||
+        tile.state === TILE_STATE.PLANTED ||
+        tile.state === TILE_STATE.GROWING ||
+        (tile.crop && !tile.crop.wateredToday && tile.state !== TILE_STATE.WATERED);
+      if (needsWater) {
+        return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'watering_can', label: 'Watering soil' };
+      }
+    }
+    if (cfg.autoPlant && seedId && !tile.crop &&
+      (tile.state === TILE_STATE.HOED || tile.state === TILE_STATE.HARVESTED || tile.state === TILE_STATE.WATERED)
+    ) {
+      return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: seedId, label: 'Planting seeds' };
+    }
+    if (cfg.chopTrees && tile.tree) {
+      return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'axe', label: 'Chopping tree' };
+    }
+    if (cfg.mineRocks && tile.rock) {
+      const reqTier = ROCK_TYPES[tile.rock.type].minTier;
+      if (this.systems.toolTiers.pickaxe >= reqTier || this.options.devFreeMoney) {
+        return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'pickaxe', label: 'Mining rock' };
+      }
+    }
+    if (cfg.clearProps && tile.prop) {
+      return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'axe', label: 'Clearing brush' };
+    }
+    if (cfg.tillSoil && !tile.tree && !tile.rock && !tile.crop && !tile.decor &&
+      (tile.state === TILE_STATE.UNTOUCHED || tile.state === TILE_STATE.CLEARED || tile.state === TILE_STATE.HARVESTED)
+    ) {
+      return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'hoe', label: 'Tilling farmland' };
+    }
+
+    return null;
+  }
+
+  _scanBotArea(minX, minZ, maxX, maxZ, pg, seedId, now) {
     let bestTask = null;
     let bestDist = Infinity;
 
-    for (let dz = 0; dz < 6; dz++) {
-      for (let dx = 0; dx < 6; dx++) {
-        const tx = ox + dx;
-        const tz = oz + dz;
+    for (let tz = minZ; tz <= maxZ; tz++) {
+      for (let tx = minX; tx <= maxX; tx++) {
         const tile = this.world.getTile(tx, tz);
-        if (!tile || tile.isPond || tile.isCabin || tile.isShippingBin) continue;
-
-        let tool = null;
-        if (tile.tree) {
-          tool = 'axe';
-        } else if (tile.rock) {
-          const reqTier = ROCK_TYPES[tile.rock.type].minTier;
-          if (this.systems.toolTiers.pickaxe >= reqTier || this.options.devFreeMoney) {
-            tool = 'pickaxe';
-          }
-        } else if (tile.prop) {
-          tool = 'axe';
-        } else if (
-          !tile.crop &&
-          !tile.decor &&
-          (tile.state === TILE_STATE.UNTOUCHED || tile.state === TILE_STATE.CLEARED || tile.state === TILE_STATE.HARVESTED)
-        ) {
-          tool = 'hoe';
-        }
-
-        if (tool) {
-          const d = Math.hypot(tx - pg.gx, tz - pg.gz);
-          if (d < bestDist) {
-            bestDist = d;
-            bestTask = { gx: tx, gz: tz, tool };
-          }
+        const task = this._evaluateBotTile(tile, seedId, now);
+        if (!task) continue;
+        const d = Math.hypot(tx - pg.gx, tz - pg.gz);
+        if (d < bestDist) {
+          bestDist = d;
+          bestTask = task;
         }
       }
     }
 
+    return bestTask;
+  }
+
+  _updateBotMode() {
+    if (this.path.length > 0 || this.moveTarget) return;
+
+    const now = performance.now();
+    const pg = this.getGridPos();
+    const cfg = this.botSettings;
+    const seedId = cfg.autoPlant ? this._findInSeasonSeedId() : null;
+
+    let bestTask = null;
+
+    if (cfg.gridSize > 0 && this.botOrigin) {
+      const ox = this.botOrigin.gx;
+      const oz = this.botOrigin.gz;
+      const maxX = Math.min(WORLD_SIZE - 1, ox + cfg.gridSize - 1);
+      const maxZ = Math.min(WORLD_SIZE - 1, oz + cfg.gridSize - 1);
+      bestTask = this._scanBotArea(ox, oz, maxX, maxZ, pg, seedId, now);
+
+      // Keep working across the map until Bot Mode is explicitly turned off
+      if (!bestTask && cfg.continuousMode) {
+        bestTask = this._scanBotArea(0, 0, WORLD_SIZE - 1, WORLD_SIZE - 1, pg, seedId, now);
+      }
+    } else {
+      bestTask = this._scanBotArea(0, 0, WORLD_SIZE - 1, WORLD_SIZE - 1, pg, seedId, now);
+    }
+
+    // Never auto-turn off Bot Mode — wait in idle until new work appears or user turns it off
     if (!bestTask) {
-      this.options.botMode = false;
-      this.ui.options.botMode = false;
-      this.botOrigin = null;
-      this.ui.toast('Bot completed clearing & tilling the 6×6 farm!', 'good');
+      this.botStatus = 'Waiting (no tasks)';
+      this.botActionCooldown = 0.6;
       return;
     }
 
-    this._selectTool(bestTask.tool);
+    // If watering is needed and can is empty, refill at the pond first
+    if (bestTask.tool === 'watering_can' && this.systems.waterLevel <= 0) {
+      const pond = this._findNearestPondTile(pg);
+      if (!pond) {
+        this.botStatus = 'Waiting (no pond)';
+        this.botActionCooldown = 0.6;
+        return;
+      }
+      bestTask = { gx: pond.gx, gz: pond.gz, action: 'tool', tool: 'watering_can', label: 'Refilling water' };
+    }
+
+    // Pause cleanly if low on energy (without shutting Bot Mode off)
+    if (bestTask.action === 'tool' && bestTask.tool !== seedId && !bestTask.label.includes('Refilling')) {
+      const tier = this.systems.toolTiers[bestTask.tool] || 1;
+      const cost = TOOL_TIERS[tier]?.energyCost || 3;
+      if (!this.systems.hasEnergy(cost)) {
+        this.botStatus = 'Low energy — waiting';
+        this.botActionCooldown = 0.6;
+        return;
+      }
+    }
+
+    this.botStatus = `${bestTask.label} (${bestTask.gx},${bestTask.gz})`;
+
+    if (bestTask.action === 'tool') {
+      this._selectTool(bestTask.tool);
+    }
+
     const targetWorld = this.sceneWorld.gridToWorld(bestTask.gx, bestTask.gz);
     const distWorld = Math.hypot(targetWorld.x - this.wx, targetWorld.z - this.wz);
 
-    if (distWorld <= 1.8) {
+    if (distWorld <= 2.1) {
       this.hoveredTile = { gx: bestTask.gx, gz: bestTask.gz };
-      this.performPrimaryAction(true);
+      if (bestTask.action === 'harvest') {
+        this._harvestTile(this.world.getTile(bestTask.gx, bestTask.gz));
+      } else {
+        this.performPrimaryAction(true);
+      }
       this.botActionCooldown = 0.08;
     } else {
       const p = this.world.findPathAStar(pg.gx, pg.gz, bestTask.gx, bestTask.gz, true);
       if (p && p.length > 0) {
         this.path = p;
       } else {
+        // Avoid looping forever on an unreachable obstacle
+        this.botSkipTiles.set(`${bestTask.gx},${bestTask.gz}`, now + 10000);
         this.path = [];
+        this.botActionCooldown = 0.15;
+        return;
       }
       this.moveTarget = {
         wx: targetWorld.x,

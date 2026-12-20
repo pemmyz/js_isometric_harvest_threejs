@@ -26,22 +26,87 @@
 
   <!-- Retro 16-bit HUD -->
   <div id="hud" class="hidden">
-    <!-- Top Left: Health, Energy, Money, XP/Level -->
-    <div class="hud-panel hud-top-left">
-      <div class="stat-row">
-        <span class="stat-label">HP</span>
-        <div class="bar-track"><div id="hp-bar" class="bar-fill hp"></div></div>
-        <span id="hp-text" class="stat-value">100/100</span>
+    <!-- Top Left: Health, Energy, Money, XP/Level + Toggleable Bot Menu -->
+    <div class="hud-top-left-stack">
+      <div class="hud-panel hud-top-left">
+        <div class="stat-row">
+          <span class="stat-label">HP</span>
+          <div class="bar-track"><div id="hp-bar" class="bar-fill hp"></div></div>
+          <span id="hp-text" class="stat-value">100/100</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">EN</span>
+          <div class="bar-track"><div id="energy-bar" class="bar-fill energy"></div></div>
+          <span id="energy-text" class="stat-value">100/100</span>
+        </div>
+        <div class="meta-row">
+          <span class="gold-badge">🪙 <strong id="gold-text">150</strong> G</span>
+          <span class="xp-badge">⭐ Lv.<strong id="level-text">1</strong></span>
+          <span id="carry-badge" class="carry-badge hidden">🪨 Carrying Stone</span>
+        </div>
       </div>
-      <div class="stat-row">
-        <span class="stat-label">EN</span>
-        <div class="bar-track"><div id="energy-bar" class="bar-fill energy"></div></div>
-        <span id="energy-text" class="stat-value">100/100</span>
-      </div>
-      <div class="meta-row">
-        <span class="gold-badge">🪙 <strong id="gold-text">150</strong> G</span>
-        <span class="xp-badge">⭐ Lv.<strong id="level-text">1</strong></span>
-        <span id="carry-badge" class="carry-badge hidden">🪨 Carrying Stone</span>
+
+      <!-- Collapsible Bot Menu -->
+      <div id="bot-menu" class="bot-menu">
+        <button id="btn-bot-tab" class="bot-tab-btn" type="button" aria-expanded="false" aria-controls="bot-panel">
+          <span>🤖 Bot</span>
+          <span id="bot-status-pill" class="bot-status-pill off">OFF</span>
+          <span id="bot-tab-arrow" class="bot-tab-arrow">▾</span>
+        </button>
+
+        <div id="bot-panel" class="bot-panel hidden">
+          <div class="bot-master-row">
+            <button id="btn-bot-toggle" class="retro-btn small primary" type="button">▶ Start Bot</button>
+            <button id="btn-bot-recenter" class="retro-btn small" type="button" title="Center work area on player">📍 Here</button>
+          </div>
+
+          <div class="bot-settings-list">
+            <label class="bot-setting-row">
+              <span>🪓 Chop Trees &amp; Stumps</span>
+              <input type="checkbox" data-bot-setting="chopTrees" checked />
+            </label>
+            <label class="bot-setting-row">
+              <span>⛏️ Mine Rocks</span>
+              <input type="checkbox" data-bot-setting="mineRocks" checked />
+            </label>
+            <label class="bot-setting-row">
+              <span>🌿 Clear Grass &amp; Bushes</span>
+              <input type="checkbox" data-bot-setting="clearProps" checked />
+            </label>
+            <label class="bot-setting-row">
+              <span>🌾 Till Soil to Farmland</span>
+              <input type="checkbox" data-bot-setting="tillSoil" checked />
+            </label>
+            <label class="bot-setting-row">
+              <span>🧺 Auto Harvest Ripe Crops</span>
+              <input type="checkbox" data-bot-setting="autoHarvest" checked />
+            </label>
+            <label class="bot-setting-row">
+              <span>🌱 Auto Plant In-Season Seeds</span>
+              <input type="checkbox" data-bot-setting="autoPlant" />
+            </label>
+            <label class="bot-setting-row">
+              <span>💧 Auto Water (Refills at Pond)</span>
+              <input type="checkbox" data-bot-setting="autoWater" />
+            </label>
+            <label class="bot-setting-row">
+              <span>♾️ Keep Expanding Until OFF</span>
+              <input type="checkbox" data-bot-setting="continuousMode" checked />
+            </label>
+            <label class="bot-setting-row">
+              <span>📐 Area Size</span>
+              <select id="bot-grid-size" class="bot-select">
+                <option value="4">4×4</option>
+                <option value="6" selected>6×6</option>
+                <option value="8">8×8</option>
+                <option value="12">12×12</option>
+                <option value="0">Full Map</option>
+              </select>
+            </label>
+          </div>
+
+          <div id="bot-status-text" class="bot-status-line">Status: Off</div>
+        </div>
       </div>
     </div>
 

@@ -379,6 +379,18 @@ export const DEFAULT_OPTIONS = {
   coopMode: false,
 };
 
+export const DEFAULT_BOT_SETTINGS = {
+  chopTrees: true,
+  mineRocks: true,
+  clearProps: true,
+  tillSoil: true,
+  autoHarvest: true,
+  autoPlant: false,
+  autoWater: false,
+  continuousMode: true,
+  gridSize: 6, // 4, 6, 8, 12, or 0 for Full Map
+};
+
 export const OPTION_META = [
   { key: 'chunkCulling', label: 'Chunk Distance Culling', desc: 'Hides off-screen forest chunks outside camera view (huge FPS boost).' },
   { key: 'lowPolyGeometry', label: 'Optimized Geometry & Shared Materials', desc: 'Uses low-poly meshes and cached crop/foliage materials.' },
@@ -389,6 +401,6 @@ export const OPTION_META = [
   { key: 'particleLimitOpt', label: 'Particle Cap & Weather Optimization', desc: 'Caps active particles to 55 and skips off-screen weather flakes.' },
   { key: 'devFreeMoney', label: 'Dev Mode: Free Everything', desc: 'Shop purchases and tool upgrades cost no gold or materials.' },
   { key: 'devNoTired', label: 'Dev Mode: Never Tired', desc: 'Infinite energy — running and using tools never exhaust the player.' },
-  { key: 'botMode', label: 'Bot Mode (Auto 6×6 Farm)', desc: 'Automatically clears trees/debris in a 6×6 grid and tills farmland.' },
+  { key: 'botMode', label: 'Bot Mode (Auto Farm)', desc: 'Runs continuously until turned off. Configure tasks in the top-left Bot menu.' },
   { key: 'coopMode', label: 'Co-op Splitscreen (P2: Arrows/Enter or Pad 2)', desc: 'Single screen when players are close; splits automatically when apart.' },
 ];

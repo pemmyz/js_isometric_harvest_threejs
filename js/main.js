@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { AudioManager } from './AudioManager.js';
-import { DEFAULT_OPTIONS } from './Config.js';
+import { DEFAULT_BOT_SETTINGS, DEFAULT_OPTIONS } from './Config.js';
 import { GameSystems } from './GameSystems.js';
 import { PlayerController } from './PlayerController.js';
 import { SceneWorld } from './SceneWorld.js';
@@ -9,6 +9,7 @@ import { UIManager } from './UIManager.js';
 import { WorldState } from './WorldState.js';
 
 const OPTIONS_KEY = 'forest_furrows_options_v1';
+const BOT_SETTINGS_KEY = 'forest_furrows_bot_settings_v1';
 
 function loadOptions() {
   try {
@@ -19,7 +20,17 @@ function loadOptions() {
   }
 }
 
+function loadBotSettings() {
+  try {
+    const raw = localStorage.getItem(BOT_SETTINGS_KEY);
+    return raw ? { ...DEFAULT_BOT_SETTINGS, ...JSON.parse(raw) } : { ...DEFAULT_BOT_SETTINGS };
+  } catch {
+    return { ...DEFAULT_BOT_SETTINGS };
+  }
+}
+
 let gameOptions = loadOptions();
+let botSettings = loadBotSettings();
 
 const container = document.getElementById('game-container');
 
@@ -91,6 +102,7 @@ const player = new PlayerController(worldState, sceneWorld, systems, audio, ui);
 
 systems.options = gameOptions;
 player.setOptions(gameOptions);
+player.setBotSettings(botSettings);
 
 ui.onOptionsChange = (newOpts) => {
   gameOptions = { ...newOpts };
@@ -98,6 +110,7 @@ ui.onOptionsChange = (newOpts) => {
   applyRendererQuality();
   sceneWorld.applyOptions(gameOptions);
   player.setOptions(gameOptions);
+  syncBotMenuUI();
 };
 
 ui.onMobileUse = () => {
@@ -140,6 +153,82 @@ document.addEventListener('fullscreenchange', () => {
   document.body.classList.toggle('is-fullscreen', !!document.fullscreenElement);
 });
 
+// Collapsible Top-Left Bot Menu
+const botMenuEl = document.getElementById('bot-menu');
+const botTabBtn = document.getElementById('btn-bot-tab');
+const botPanel = document.getElementById('bot-panel');
+const botTabArrow = document.getElementById('bot-tab-arrow');
+const botStatusPill = document.getElementById('bot-status-pill');
+const botToggleBtn = document.getElementById('btn-bot-toggle');
+const botRecenterBtn = document.getElementById('btn-bot-recenter');
+const botGridSelect = document.getElementById('bot-grid-size');
+const botStatusText = document.getElementById('bot-status-text');
+const botSettingChecks = document.querySelectorAll('[data-bot-setting]');
+
+['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend'].forEach((evt) => {
+  botMenuEl.addEventListener(evt, (e) => e.stopPropagation());
+});
+
+function syncBotMenuUI() {
+  const active = !!gameOptions.botMode;
+  botStatusPill.textContent = active ? 'ON' : 'OFF';
+  botStatusPill.classList.toggle('on', active);
+  botToggleBtn.textContent = active ? '⏹ Stop Bot' : '▶ Start Bot';
+  botToggleBtn.classList.toggle('danger', active);
+  botToggleBtn.classList.toggle('primary', !active);
+  botStatusText.textContent = `Status: ${player.botStatus}`;
+  botGridSelect.value = String(botSettings.gridSize);
+  botSettingChecks.forEach((cb) => {
+    cb.checked = !!botSettings[cb.dataset.botSetting];
+  });
+}
+
+function saveBotSettings() {
+  localStorage.setItem(BOT_SETTINGS_KEY, JSON.stringify(botSettings));
+  player.setBotSettings(botSettings);
+  syncBotMenuUI();
+}
+
+function setBotModeEnabled(enabled) {
+  gameOptions.botMode = enabled;
+  ui.options.botMode = enabled;
+  localStorage.setItem(OPTIONS_KEY, JSON.stringify(gameOptions));
+  player.setOptions(gameOptions);
+  syncBotMenuUI();
+}
+
+botTabBtn.addEventListener('click', () => {
+  const opening = botPanel.classList.contains('hidden');
+  botPanel.classList.toggle('hidden', !opening);
+  botTabBtn.setAttribute('aria-expanded', String(opening));
+  botTabArrow.textContent = opening ? '▴' : '▾';
+});
+
+botToggleBtn.addEventListener('click', () => {
+  audio.unlock();
+  setBotModeEnabled(!gameOptions.botMode);
+});
+
+botRecenterBtn.addEventListener('click', () => {
+  audio.unlock();
+  player.recenterBotOrigin(true);
+  syncBotMenuUI();
+});
+
+botSettingChecks.forEach((cb) => {
+  cb.addEventListener('change', (e) => {
+    botSettings[cb.dataset.botSetting] = e.target.checked;
+    saveBotSettings();
+  });
+});
+
+botGridSelect.addEventListener('change', (e) => {
+  botSettings.gridSize = parseInt(e.target.value, 10) || 0;
+  saveBotSettings();
+});
+
+syncBotMenuUI();
+
 let gameStarted = false;
 const camTarget = new THREE.Vector3(player.wx, 0, player.wz);
 const camTarget2 = new THREE.Vector3(player.p2.wx, 0, player.p2.wz);
@@ -181,6 +270,7 @@ ui.onSelectNewSlot = (slotIdx) => {
   camTarget2.set(player.p2.wx, 0, player.p2.wz);
   gameStarted = true;
   ui.showHUD();
+  syncBotMenuUI();
   worldState.saveToStorage(systems.exportState(), slotIdx);
   ui.toast(`Slot ${slotIdx + 1}: New Homestead started!`, 'good');
 };
@@ -196,6 +286,7 @@ ui.onSelectLoadSlot = (slotIdx) => {
     camTarget2.set(player.p2.wx, 0, player.p2.wz);
     gameStarted = true;
     ui.showHUD();
+    syncBotMenuUI();
     ui.toast(`Slot ${slotIdx + 1}: Loaded ${systems.getCurrentSeason().name} Day ${systems.day}.`, 'good');
   } else {
     ui.toast('Save data was unreadable. Starting a new homestead.', 'warn');
@@ -232,9 +323,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'KeyG') {
-    gameOptions.botMode = !gameOptions.botMode;
-    ui.options.botMode = gameOptions.botMode;
-    player.setOptions(gameOptions);
+    setBotModeEnabled(!gameOptions.botMode);
     return;
   }
   if (e.code === 'KeyM') {
@@ -358,6 +447,7 @@ renderer.setAnimationLoop(() => {
     if (hudTick >= 0.25) {
       hudTick = 0;
       ui.refreshHUD();
+      syncBotMenuUI();
     }
   }
 
