@@ -324,10 +324,10 @@ export class TextureAtlas {
         p(6, 6 + bob, '#201814', 1, 1);
         p(9, 6 + bob, '#201814', 1, 1);
       } else if (dir === 1) {
-        p(5, 5 + bob, hair, 2, 3);
+        p(9, 5 + bob, hair, 2, 3);
         p(6, 6 + bob, '#201814', 1, 1);
       } else if (dir === 3) {
-        p(9, 5 + bob, hair, 2, 3);
+        p(5, 5 + bob, hair, 2, 3);
         p(9, 6 + bob, '#201814', 1, 1);
       }
     }
