@@ -1,0 +1,448 @@
+import {
+  CROPS,
+  ROCK_TYPES,
+  TILE_STATE,
+  TREE_TYPES,
+  WORLD_SIZE,
+} from './Config.js';
+
+const SAVE_KEY = 'forest_furrows_save_v1';
+
+export class WorldState {
+  constructor() {
+    this.size = WORLD_SIZE;
+    this.tiles = [];
+    this.droppedItems = [];
+    this.nextUid = 1;
+    this.cabinOrigin = { gx: 34, gz: 32 }; // 2x2 footprint: 34..35, 32..33
+    this.binPos = { gx: 37, gz: 33 };
+    this.pondCenter = { gx: 44, gz: 38 };
+    this.spawnPos = { gx: 36, gz: 35 };
+  }
+
+  _idx(gx, gz) {
+    return gz * this.size + gx;
+  }
+
+  inBounds(gx, gz) {
+    return gx >= 0 && gz >= 0 && gx < this.size && gz < this.size;
+  }
+
+  getTile(gx, gz) {
+    if (!this.inBounds(gx, gz)) return null;
+    return this.tiles[this._idx(gx, gz)];
+  }
+
+  _hash2(x, z, seed = 409) {
+    const s = Math.sin(x * 127.1 + z * 311.7 + seed * 17.3) * 43758.5453123;
+    return s - Math.floor(s);
+  }
+
+  _noise(x, z, scale, seed) {
+    const sx = x / scale;
+    const sz = z / scale;
+    const ix = Math.floor(sx);
+    const iz = Math.floor(sz);
+    const fx = sx - ix;
+    const fz = sz - iz;
+    const u = fx * fx * (3 - 2 * fx);
+    const v = fz * fz * (3 - 2 * fz);
+    const a = this._hash2(ix, iz, seed);
+    const b = this._hash2(ix + 1, iz, seed);
+    const c = this._hash2(ix, iz + 1, seed);
+    const d = this._hash2(ix + 1, iz + 1, seed);
+    return a * (1 - u) * (1 - v) + b * u * (1 - v) + c * (1 - u) * v + d * u * v;
+  }
+
+  generateNewWorld(seed = Math.floor(Math.random() * 100000)) {
+    this.tiles = new Array(this.size * this.size);
+    this.droppedItems = [];
+    this.nextUid = 1;
+
+    const cx = 36;
+    const cz = 36;
+
+    // 1. Initialize base tiles
+    for (let z = 0; z < this.size; z++) {
+      for (let x = 0; x < this.size; x++) {
+        this.tiles[this._idx(x, z)] = {
+          gx: x,
+          gz: z,
+          state: TILE_STATE.UNTOUCHED,
+          isPond: false,
+          isPondBank: false,
+          isCabin: false,
+          isShippingBin: false,
+          tree: null,
+          rock: null,
+          crop: null,
+          prop: null, // grass, flower, bush
+          decor: null,
+        };
+      }
+    }
+
+    // 2. Carve Bottomless Pond (organic 5x5 oval around pondCenter)
+    for (let z = this.pondCenter.gz - 3; z <= this.pondCenter.gz + 3; z++) {
+      for (let x = this.pondCenter.gx - 3; x <= this.pondCenter.gx + 3; x++) {
+        const tile = this.getTile(x, z);
+        if (!tile) continue;
+        const dx = (x - this.pondCenter.gx) / 2.45;
+        const dz = (z - this.pondCenter.gz) / 2.15;
+        const dist = dx * dx + dz * dz + (this._hash2(x, z, seed + 5) - 0.5) * 0.22;
+        if (dist <= 1.0) {
+          tile.isPond = true;
+          tile.state = TILE_STATE.UNTOUCHED;
+        }
+      }
+    }
+
+    // Mark pond banks
+    for (let z = this.pondCenter.gz - 4; z <= this.pondCenter.gz + 4; z++) {
+      for (let x = this.pondCenter.gx - 4; x <= this.pondCenter.gx + 4; x++) {
+        const tile = this.getTile(x, z);
+        if (!tile || tile.isPond) continue;
+        if (this.isNearPond(x, z)) {
+          tile.isPondBank = true;
+        }
+      }
+    }
+
+    // 3. Place Cabin (2x2) & Shipping Bin
+    for (let dz = 0; dz < 2; dz++) {
+      for (let dx = 0; dx < 2; dx++) {
+        const t = this.getTile(this.cabinOrigin.gx + dx, this.cabinOrigin.gz + dz);
+        if (t) {
+          t.isCabin = true;
+          t.state = TILE_STATE.CLEARED;
+        }
+      }
+    }
+    const binTile = this.getTile(this.binPos.gx, this.binPos.gz);
+    if (binTile) {
+      binTile.isShippingBin = true;
+      binTile.state = TILE_STATE.CLEARED;
+    }
+
+    // 4. Starting Clearing & winding path to Pond
+    for (let z = 0; z < this.size; z++) {
+      for (let x = 0; x < this.size; x++) {
+        const tile = this.getTile(x, z);
+        if (tile.isPond || tile.isCabin || tile.isShippingBin) continue;
+
+        const distCenter = Math.hypot(x - cx, z - cz);
+        const distPond = Math.hypot(x - this.pondCenter.gx, z - this.pondCenter.gz);
+
+        // Accessible empty clearing tiles right in front of cabin
+        if (distCenter < 4.3) {
+          tile.state = distCenter < 2.8 ? TILE_STATE.CLEARED : TILE_STATE.UNTOUCHED;
+          if (tile.state === TILE_STATE.UNTOUCHED && this._hash2(x, z, seed + 22) > 0.65) {
+            tile.prop = { kind: 'flower', variant: Math.floor(this._hash2(x, z, seed + 33) * 3) };
+          }
+          continue;
+        }
+
+        // Narrow path connecting clearing -> pond bank
+        const onPondPath =
+          x >= 37 &&
+          x <= 42 &&
+          Math.abs(z - (36 + (x - 37) * 0.35)) < 1.3;
+        if (onPondPath) {
+          tile.state = TILE_STATE.UNTOUCHED;
+          if (this._hash2(x, z, seed + 44) > 0.7) {
+            tile.prop = { kind: 'grass', variant: 0 };
+          }
+          continue;
+        }
+
+        // Pond bank small stones for immediate carry-and-throw fun
+        if (tile.isPondBank) {
+          const r = this._hash2(x, z, seed + 51);
+          if (r > 0.74) {
+            this._placeRock(tile, 'small');
+          } else if (r < 0.25) {
+            tile.prop = { kind: 'flower', variant: 1 };
+          }
+          continue;
+        }
+
+        // Dense Procedural Forest & Rocks
+        const forestNoise = this._noise(x, z, 6.5, seed + 101);
+        const groveNoise = this._noise(x, z, 14, seed + 202);
+        const rand = this._hash2(x, z, seed + 303);
+        const rand2 = this._hash2(x, z, seed + 404);
+
+        const density = Math.min(0.68, 0.28 + forestNoise * 0.25 + (distCenter > 14 ? 0.14 : 0));
+
+        // Checkerboard-friendly natural spacing so player can weave/chop into groves
+        if (rand < density && distPond > 3.8) {
+          let treeType = 'pine';
+          if (distCenter > 24 && rand2 > 0.965) {
+            treeType = 'golden';
+          } else if (distCenter > 16 && rand2 > 0.86) {
+            treeType = 'ancient';
+          } else if (groveNoise > 0.62) {
+            treeType = rand2 > 0.45 ? 'birch' : 'small';
+          } else if (groveNoise > 0.42) {
+            treeType = rand2 > 0.4 ? 'oak' : 'pine';
+          } else {
+            treeType = rand2 > 0.25 ? 'pine' : 'small';
+          }
+          this._placeTree(tile, treeType);
+        } else if (rand > 0.86) {
+          // Rocks & Mineral deposits
+          let rockType = 'small';
+          if (distCenter > 18 && rand2 > 0.91) rockType = 'mineral';
+          else if (distCenter > 11 && rand2 > 0.72) rockType = 'boulder';
+          else if (rand2 > 0.42) rockType = 'medium';
+          this._placeRock(tile, rockType);
+        } else if (rand > 0.74) {
+          // Bushes, flowers & grass tufts
+          const k = rand2 > 0.68 ? 'bush' : rand2 > 0.34 ? 'flower' : 'grass';
+          tile.prop = { kind: k, variant: Math.floor(rand2 * 3) };
+        }
+      }
+    }
+
+    // Ensure spawn tile is clean
+    const spawnTile = this.getTile(this.spawnPos.gx, this.spawnPos.gz);
+    if (spawnTile) {
+      spawnTile.tree = null;
+      spawnTile.rock = null;
+      spawnTile.prop = null;
+      spawnTile.state = TILE_STATE.CLEARED;
+    }
+  }
+
+  _placeTree(tile, type) {
+    const def = TREE_TYPES[type];
+    tile.tree = {
+      type,
+      hp: def.hp,
+      maxHp: def.hp,
+      isStump: false,
+      stumpHp: Math.max(2, Math.ceil(def.hp * 0.4)),
+      hitFlash: 0,
+      falling: false,
+      fallAngle: 0,
+      fallDir: Math.random() > 0.5 ? 1 : -1,
+    };
+    tile.prop = null;
+  }
+
+  _placeRock(tile, type) {
+    const def = ROCK_TYPES[type];
+    tile.rock = {
+      type,
+      hp: def.hp,
+      maxHp: def.hp,
+      hitFlash: 0,
+    };
+    tile.prop = null;
+  }
+
+  plantSapling(gx, gz, treeType) {
+    const tile = this.getTile(gx, gz);
+    if (!tile || tile.isPond || tile.isCabin || tile.isShippingBin) return false;
+    if (tile.tree || tile.rock || tile.crop || tile.decor) return false;
+    this._placeTree(tile, treeType === 'oak' ? 'small' : 'pine');
+    if (treeType === 'oak') {
+      tile.tree.targetType = 'oak';
+      tile.tree.saplingDays = 0;
+    }
+    tile.state = TILE_STATE.UNTOUCHED;
+    return true;
+  }
+
+  spawnDrop(itemId, qty, gx, gz) {
+    const jitterX = (Math.random() - 0.5) * 0.45;
+    const jitterZ = (Math.random() - 0.5) * 0.45;
+    this.droppedItems.push({
+      uid: this.nextUid++,
+      itemId,
+      qty,
+      gx: gx + jitterX,
+      gz: gz + jitterZ,
+      bobPhase: Math.random() * Math.PI * 2,
+    });
+  }
+
+  isWalkable(gx, gz) {
+    const tile = this.getTile(gx, gz);
+    if (!tile) return false;
+    if (tile.isPond || tile.isCabin || tile.isShippingBin) return false;
+    if (tile.tree && !tile.tree.falling) return false;
+    if (tile.rock) return false;
+    if (tile.decor && tile.decor.kind === 'fence') return false;
+    return true;
+  }
+
+  isNearPond(gx, gz) {
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dz === 0) continue;
+        const t = this.getTile(gx + dx, gz + dz);
+        if (t && t.isPond) return true;
+      }
+    }
+    return false;
+  }
+
+  isNearCabin(gx, gz) {
+    return (
+      gx >= this.cabinOrigin.gx - 1 &&
+      gx <= this.cabinOrigin.gx + 2 &&
+      gz >= this.cabinOrigin.gz - 1 &&
+      gz <= this.cabinOrigin.gz + 2
+    );
+  }
+
+  isNearBin(gx, gz) {
+    return Math.abs(gx - this.binPos.gx) <= 1 && Math.abs(gz - this.binPos.gz) <= 1;
+  }
+
+  advanceDailyCrops(season) {
+    let grownCount = 0;
+    for (const tile of this.tiles) {
+      if (!tile.crop) continue;
+      const def = CROPS[tile.crop.cropId];
+      if (!def) continue;
+
+      const inSeason = def.seasons.includes(season.id);
+      if (season.id === 'winter' || !inSeason) {
+        // Dry/frozen out-of-season crops stall
+        tile.crop.wateredToday = false;
+        if (tile.state === TILE_STATE.WATERED) tile.state = TILE_STATE.GROWING;
+        continue;
+      }
+
+      if (tile.crop.stage < 4) {
+        const gain = tile.crop.wateredToday ? season.growthMult : 0.2;
+        tile.crop.progressDays += gain;
+        const ratio = Math.min(1, tile.crop.progressDays / def.growthDays);
+        const newStage = ratio >= 1 ? 4 : Math.min(3, Math.floor(ratio * 4));
+        if (newStage > tile.crop.stage) grownCount++;
+        tile.crop.stage = newStage;
+      }
+
+      tile.crop.wateredToday = false;
+      if (tile.crop.stage >= 4) {
+        tile.state = TILE_STATE.MATURE;
+      } else {
+        tile.state = tile.crop.stage === 0 ? TILE_STATE.PLANTED : TILE_STATE.GROWING;
+      }
+    }
+
+    // Dry any empty watered tiles overnight
+    for (const tile of this.tiles) {
+      if (!tile.crop && tile.state === TILE_STATE.WATERED) {
+        tile.state = TILE_STATE.HOED;
+      }
+      // Grow planted oak saplings after 2 days
+      if (tile.tree && tile.tree.targetType && tile.tree.saplingDays !== undefined) {
+        tile.tree.saplingDays++;
+        if (tile.tree.saplingDays >= 2) {
+          this._placeTree(tile, tile.tree.targetType);
+        }
+      }
+    }
+
+    return grownCount;
+  }
+
+  static hasSave() {
+    return !!localStorage.getItem(SAVE_KEY);
+  }
+
+  saveToStorage(gameState) {
+    const compactTiles = this.tiles.map((t) => {
+      const entry = [t.state];
+      if (t.isPond) entry.push('P');
+      else if (t.isPondBank) entry.push('B');
+      else if (t.isCabin) entry.push('C');
+      else if (t.isShippingBin) entry.push('S');
+      else entry.push(0);
+
+      entry.push(t.tree ? {
+        t: t.tree.type,
+        h: t.tree.hp,
+        s: t.tree.isStump ? 1 : 0,
+        sh: t.tree.stumpHp,
+        tt: t.tree.targetType || null,
+        sd: t.tree.saplingDays || 0,
+      } : 0);
+
+      entry.push(t.rock ? { t: t.rock.type, h: t.rock.hp } : 0);
+      entry.push(t.crop ? { ...t.crop } : 0);
+      entry.push(t.prop ? { ...t.prop } : 0);
+      entry.push(t.decor ? { ...t.decor } : 0);
+      return entry;
+    });
+
+    const payload = {
+      version: 1,
+      tiles: compactTiles,
+      droppedItems: this.droppedItems,
+      gameState,
+    };
+
+    localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
+  }
+
+  loadFromStorage() {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    try {
+      const data = JSON.parse(raw);
+      if (!data || !Array.isArray(data.tiles) || data.tiles.length !== this.size * this.size) {
+        return null;
+      }
+
+      this.tiles = data.tiles.map((entry, idx) => {
+        const gx = idx % this.size;
+        const gz = Math.floor(idx / this.size);
+        const flag = entry[1];
+        const treeRaw = entry[2];
+        const rockRaw = entry[3];
+
+        return {
+          gx,
+          gz,
+          state: entry[0],
+          isPond: flag === 'P',
+          isPondBank: flag === 'B',
+          isCabin: flag === 'C',
+          isShippingBin: flag === 'S',
+          tree: treeRaw ? {
+            type: treeRaw.t,
+            hp: treeRaw.h,
+            maxHp: TREE_TYPES[treeRaw.t].hp,
+            isStump: !!treeRaw.s,
+            stumpHp: treeRaw.sh,
+            targetType: treeRaw.tt || undefined,
+            saplingDays: treeRaw.sd || 0,
+            hitFlash: 0,
+            falling: false,
+            fallAngle: 0,
+            fallDir: 1,
+          } : null,
+          rock: rockRaw ? {
+            type: rockRaw.t,
+            hp: rockRaw.h,
+            maxHp: ROCK_TYPES[rockRaw.t].hp,
+            hitFlash: 0,
+          } : null,
+          crop: entry[4] || null,
+          prop: entry[5] || null,
+          decor: entry[6] || null,
+        };
+      });
+
+      this.droppedItems = data.droppedItems || [];
+      this.nextUid = this.droppedItems.reduce((m, d) => Math.max(m, d.uid + 1), 1);
+      return data.gameState || null;
+    } catch {
+      return null;
+    }
+  }
+}

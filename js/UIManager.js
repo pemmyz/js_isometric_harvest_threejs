@@ -1,0 +1,512 @@
+import {
+  BACKPACK_UPGRADES,
+  CROPS,
+  ITEMS,
+  SHOP_STOCK,
+  TOOL_TIERS,
+  UPGRADE_RECIPES,
+} from './Config.js';
+
+export class UIManager {
+  constructor(systems, atlas, audio) {
+    this.systems = systems;
+    this.atlas = atlas;
+    this.audio = audio;
+
+    this.inspectedSlot = null;
+    this.shopTab = 'buy';
+    this.onSleepConfirm = null;
+    this.onManualSave = null;
+
+    this._bindEvents();
+  }
+
+  _bindEvents() {
+    document.getElementById('btn-inventory').addEventListener('click', () => this.toggleInventory());
+    document.getElementById('btn-shop').addEventListener('click', () => this.toggleShop());
+
+    document.getElementById('btn-audio').addEventListener('click', (e) => {
+      const muted = this.audio.toggleMute();
+      e.currentTarget.textContent = muted ? '🔇' : '🔊';
+    });
+
+    document.getElementById('btn-save').addEventListener('click', () => {
+      if (this.onManualSave) this.onManualSave();
+    });
+
+    document.getElementById('btn-sleep-confirm').addEventListener('click', () => {
+      this.closeAllModals();
+      if (this.onSleepConfirm) this.onSleepConfirm();
+    });
+
+    document.querySelectorAll('[data-close]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.getElementById(btn.dataset.close).classList.add('hidden');
+      });
+    });
+
+    document.querySelectorAll('[data-shop-tab]').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        this.shopTab = tab.dataset.shopTab;
+        document.querySelectorAll('[data-shop-tab]').forEach((t) => t.classList.remove('active'));
+        tab.classList.add('active');
+        this.renderShop();
+      });
+    });
+  }
+
+  showHUD() {
+    document.getElementById('hud').classList.remove('hidden');
+    document.getElementById('title-screen').classList.add('hidden');
+    this.refreshAll();
+  }
+
+  isAnyModalOpen() {
+    return (
+      !document.getElementById('inventory-modal').classList.contains('hidden') ||
+      !document.getElementById('shop-modal').classList.contains('hidden') ||
+      !document.getElementById('sleep-modal').classList.contains('hidden') ||
+      !document.getElementById('title-screen').classList.contains('hidden')
+    );
+  }
+
+  closeAllModals() {
+    document.getElementById('inventory-modal').classList.add('hidden');
+    document.getElementById('shop-modal').classList.add('hidden');
+    document.getElementById('sleep-modal').classList.add('hidden');
+  }
+
+  toggleInventory() {
+    const modal = document.getElementById('inventory-modal');
+    const willOpen = modal.classList.contains('hidden');
+    this.closeAllModals();
+    if (willOpen) {
+      modal.classList.remove('hidden');
+      this.renderInventory();
+    }
+  }
+
+  openShop(tab = 'buy') {
+    this.closeAllModals();
+    this.shopTab = tab;
+    document.querySelectorAll('[data-shop-tab]').forEach((t) => {
+      t.classList.toggle('active', t.dataset.shopTab === tab);
+    });
+    document.getElementById('shop-modal').classList.remove('hidden');
+    this.renderShop();
+  }
+
+  toggleShop() {
+    const modal = document.getElementById('shop-modal');
+    if (modal.classList.contains('hidden')) this.openShop(this.shopTab);
+    else modal.classList.add('hidden');
+  }
+
+  openSleepModal() {
+    this.closeAllModals();
+    document.getElementById('sleep-modal').classList.remove('hidden');
+  }
+
+  setCarrying(flag) {
+    document.getElementById('carry-badge').classList.toggle('hidden', !flag);
+  }
+
+  setContextPrompt(text) {
+    const el = document.getElementById('context-prompt');
+    if (!text) {
+      el.classList.add('hidden');
+    } else {
+      el.textContent = text;
+      el.classList.remove('hidden');
+    }
+  }
+
+  toast(message, kind = '') {
+    const container = document.getElementById('toast-container');
+    while (container.children.length >= 4) {
+      container.removeChild(container.firstChild);
+    }
+    const el = document.createElement('div');
+    el.className = `toast ${kind}`;
+    el.textContent = message;
+    container.appendChild(el);
+    setTimeout(() => {
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }, 2600);
+  }
+
+  refreshAll() {
+    this.refreshHUD();
+    this.refreshQuickbar();
+    if (!document.getElementById('inventory-modal').classList.contains('hidden')) {
+      this.renderInventory();
+    }
+    if (!document.getElementById('shop-modal').classList.contains('hidden')) {
+      this.renderShop();
+    }
+  }
+
+  refreshHUD() {
+    const s = this.systems;
+    document.getElementById('hp-bar').style.width = `${(s.hp / s.maxHp) * 100}%`;
+    document.getElementById('hp-text').textContent = `${Math.ceil(s.hp)}/${s.maxHp}`;
+
+    document.getElementById('energy-bar').style.width = `${(s.energy / s.maxEnergy) * 100}%`;
+    document.getElementById('energy-text').textContent = `${Math.ceil(s.energy)}/${s.maxEnergy}`;
+
+    document.getElementById('gold-text').textContent = s.gold;
+    document.getElementById('level-text').textContent = s.level;
+
+    const season = s.getCurrentSeason();
+    const sBadge = document.getElementById('season-badge');
+    sBadge.textContent = `${season.icon} ${season.name}`;
+    sBadge.className = `season-badge ${season.id}`;
+
+    document.getElementById('day-text').textContent = `Day ${s.day}`;
+    document.getElementById('time-text').textContent = s.getFormattedTime();
+    document.getElementById('weather-text').textContent =
+      season.id === 'winter' ? 'Frosty' : 'Clear';
+
+    // Water gauge if watering can selected
+    const sel = s.getSelectedItem();
+    const waterWrap = document.getElementById('water-gauge-wrap');
+    if (sel?.id === 'watering_can') {
+      const cap = TOOL_TIERS[s.toolTiers.watering_can || 1].waterCap;
+      waterWrap.classList.remove('hidden');
+      document.getElementById('water-bar').style.width = `${(s.waterLevel / cap) * 100}%`;
+      document.getElementById('water-text').textContent = `${s.waterLevel}/${cap}`;
+    } else {
+      waterWrap.classList.add('hidden');
+    }
+  }
+
+  refreshQuickbar() {
+    const bar = document.getElementById('quickbar');
+    bar.innerHTML = '';
+
+    for (let i = 0; i < 9; i++) {
+      const slot = this.systems.slots[i];
+      const div = document.createElement('div');
+      div.className = `quick-slot ${i === this.systems.selectedQuickIdx ? 'selected' : ''}`;
+      div.innerHTML = `<span class="slot-key">${i + 1}</span>`;
+
+      if (slot) {
+        const def = ITEMS[slot.itemId];
+        const tier = def?.type === 'tool' ? this.systems.toolTiers[slot.itemId] || 1 : 1;
+        const img = document.createElement('img');
+        img.className = 'slot-icon';
+        img.src = this.atlas.getItemIcon(slot.itemId, tier);
+        img.alt = def?.name || slot.itemId;
+        div.appendChild(img);
+        div.title = def ? `${def.name}\n${def.desc}` : slot.itemId;
+
+        if (def?.type === 'tool') {
+          const badge = document.createElement('span');
+          badge.className = 'slot-badge';
+          badge.textContent = `T${tier}`;
+          div.appendChild(badge);
+        } else if (slot.qty > 1) {
+          const qty = document.createElement('span');
+          qty.className = 'slot-qty';
+          qty.textContent = slot.qty;
+          div.appendChild(qty);
+        }
+      }
+
+      div.addEventListener('click', () => {
+        this.systems.selectedQuickIdx = i;
+        this.refreshQuickbar();
+        this.refreshHUD();
+      });
+
+      bar.appendChild(div);
+    }
+  }
+
+  renderInventory() {
+    const s = this.systems;
+    document.getElementById('bag-capacity-text').textContent =
+      `${s.getUsedSlotsCount()} / ${s.slots.length} slots`;
+
+    const grid = document.getElementById('inventory-grid');
+    grid.innerHTML = '';
+
+    s.slots.forEach((slot, idx) => {
+      const cell = document.createElement('div');
+      cell.className = `item-slot ${!slot ? 'empty' : ''} ${this.inspectedSlot === idx ? 'selected' : ''}`;
+      if (idx < 9) {
+        cell.innerHTML = `<span class="slot-key">${idx + 1}</span>`;
+      }
+
+      if (slot) {
+        const def = ITEMS[slot.itemId];
+        const tier = def?.type === 'tool' ? s.toolTiers[slot.itemId] || 1 : 1;
+        const img = document.createElement('img');
+        img.className = 'slot-icon';
+        img.src = this.atlas.getItemIcon(slot.itemId, tier);
+        cell.appendChild(img);
+
+        if (def?.type === 'tool') {
+          const badge = document.createElement('span');
+          badge.className = 'slot-badge';
+          badge.textContent = `T${tier}`;
+          cell.appendChild(badge);
+        } else if (slot.qty > 1) {
+          const qty = document.createElement('span');
+          qty.className = 'slot-qty';
+          qty.textContent = slot.qty;
+          cell.appendChild(qty);
+        }
+      }
+
+      cell.addEventListener('click', () => {
+        this.inspectedSlot = idx;
+        this.renderInventory();
+      });
+      grid.appendChild(cell);
+    });
+
+    this._renderInspector();
+  }
+
+  _renderInspector() {
+    const panel = document.getElementById('item-inspector');
+    const idx = this.inspectedSlot;
+    const slot = idx !== null ? this.systems.slots[idx] : null;
+    if (!slot) {
+      panel.innerHTML =
+        '<div class="inspector-empty">Select an item to inspect, equip to quickbar, eat, or discard.</div>';
+      return;
+    }
+
+    const def = ITEMS[slot.itemId];
+    const tier = def.type === 'tool' ? this.systems.toolTiers[slot.itemId] || 1 : 1;
+    const icon = this.atlas.getItemIcon(slot.itemId, tier);
+
+    const statsParts = [`Qty: ${slot.qty}`];
+    if (def.type === 'tool') statsParts.push(`Tier: ${TOOL_TIERS[tier].name} (Lv.${tier})`);
+    if (def.sellPrice) statsParts.push(`Sell: ${def.sellPrice}G`);
+    if (def.energyGain) statsParts.push(`Energy: +${def.energyGain}`);
+
+    panel.innerHTML = `
+      <div class="inspector-header">
+        <img src="${icon}" alt="${def.name}" />
+        <div>
+          <div class="inspector-title">${def.name}</div>
+          <div class="shop-item-desc">${def.type.toUpperCase()}</div>
+        </div>
+      </div>
+      <div class="inspector-desc">${def.desc}</div>
+      <div class="inspector-stats">${statsParts.join(' • ')}</div>
+      <div class="inspector-actions" id="inspector-actions"></div>
+    `;
+
+    const actions = document.getElementById('inspector-actions');
+
+    if (idx >= 9) {
+      const equipBtn = document.createElement('button');
+      equipBtn.className = 'retro-btn small primary';
+      equipBtn.textContent = `Swap to Slot ${this.systems.selectedQuickIdx + 1}`;
+      equipBtn.addEventListener('click', () => {
+        this.systems.swapSlots(idx, this.systems.selectedQuickIdx);
+        this.inspectedSlot = this.systems.selectedQuickIdx;
+        this.refreshAll();
+      });
+      actions.appendChild(equipBtn);
+    } else {
+      const selBtn = document.createElement('button');
+      selBtn.className = 'retro-btn small primary';
+      selBtn.textContent = 'Equip Active';
+      selBtn.addEventListener('click', () => {
+        this.systems.selectedQuickIdx = idx;
+        this.refreshAll();
+      });
+      actions.appendChild(selBtn);
+    }
+
+    if (def.energyGain || def.hpGain) {
+      const eatBtn = document.createElement('button');
+      eatBtn.className = 'retro-btn small';
+      eatBtn.textContent = 'Eat (+Energy)';
+      eatBtn.addEventListener('click', () => {
+        this.systems.eatItem(slot.itemId);
+        this.audio.play('eat');
+        this.refreshAll();
+      });
+      actions.appendChild(eatBtn);
+    }
+
+    if (def.type !== 'tool') {
+      const dropBtn = document.createElement('button');
+      dropBtn.className = 'retro-btn small';
+      dropBtn.textContent = 'Discard 1';
+      dropBtn.addEventListener('click', () => {
+        slot.qty -= 1;
+        if (slot.qty <= 0) {
+          this.systems.slots[idx] = null;
+          this.inspectedSlot = null;
+        }
+        this.refreshAll();
+      });
+      actions.appendChild(dropBtn);
+    }
+  }
+
+  renderShop() {
+    document.getElementById('shop-gold-text').textContent = this.systems.gold;
+    const container = document.getElementById('shop-content');
+    container.innerHTML = '';
+
+    const season = this.systems.getCurrentSeason();
+
+    if (this.shopTab === 'buy') {
+      for (const itemId of SHOP_STOCK) {
+        const def = ITEMS[itemId];
+        const crop = def.cropId ? CROPS[def.cropId] : null;
+        const inSeason = crop ? crop.seasons.includes(season.id) : true;
+        const seasonTag = crop
+          ? inSeason
+            ? ` ✅ In Season`
+            : ` ⚠️ (${crop.seasons.join('/')})`
+          : '';
+
+        const row = document.createElement('div');
+        row.className = 'shop-row';
+        row.innerHTML = `
+          <div class="shop-item-info">
+            <img src="${this.atlas.getItemIcon(itemId)}" alt="${def.name}" />
+            <div>
+              <div class="shop-item-title">${def.name}${seasonTag}</div>
+              <div class="shop-item-desc">${def.desc}</div>
+            </div>
+          </div>
+          <div class="shop-item-actions">
+            <strong>${def.buyPrice}G</strong>
+            <button class="retro-btn small primary" data-buy="1">Buy 1</button>
+            <button class="retro-btn small" data-buy="5">Buy 5</button>
+          </div>
+        `;
+        row.querySelector('[data-buy="1"]').addEventListener('click', () => {
+          const res = this.systems.buyItem(itemId, 1);
+          this.audio.play(res.ok ? 'coin' : 'error');
+          this.toast(res.msg, res.ok ? 'good' : 'warn');
+          this.refreshAll();
+        });
+        row.querySelector('[data-buy="5"]').addEventListener('click', () => {
+          const res = this.systems.buyItem(itemId, 5);
+          this.audio.play(res.ok ? 'coin' : 'error');
+          this.toast(res.msg, res.ok ? 'good' : 'warn');
+          this.refreshAll();
+        });
+        container.appendChild(row);
+      }
+    } else if (this.shopTab === 'sell') {
+      let hasSellable = false;
+      this.systems.slots.forEach((slot, idx) => {
+        if (!slot) return;
+        const def = ITEMS[slot.itemId];
+        if (!def || def.type === 'tool' || !def.sellPrice) return;
+        hasSellable = true;
+
+        const row = document.createElement('div');
+        row.className = 'shop-row';
+        row.innerHTML = `
+          <div class="shop-item-info">
+            <img src="${this.atlas.getItemIcon(slot.itemId)}" alt="${def.name}" />
+            <div>
+              <div class="shop-item-title">${def.name} ×${slot.qty}</div>
+              <div class="shop-item-desc">Unit Value: ${def.sellPrice}G • Stack: ${def.sellPrice * slot.qty}G</div>
+            </div>
+          </div>
+          <div class="shop-item-actions">
+            <button class="retro-btn small primary" data-sell="1">Sell 1</button>
+            <button class="retro-btn small" data-sell="all">Sell All</button>
+          </div>
+        `;
+        row.querySelector('[data-sell="1"]').addEventListener('click', () => {
+          const res = this.systems.sellFromSlot(idx, 1);
+          this.audio.play(res.ok ? 'coin' : 'error');
+          this.toast(res.msg, 'good');
+          this.refreshAll();
+        });
+        row.querySelector('[data-sell="all"]').addEventListener('click', () => {
+          const res = this.systems.sellFromSlot(idx, slot.qty);
+          this.audio.play(res.ok ? 'coin' : 'error');
+          this.toast(res.msg, 'good');
+          this.refreshAll();
+        });
+        container.appendChild(row);
+      });
+
+      if (!hasSellable) {
+        container.innerHTML =
+          '<div class="inspector-empty">You have no crops, logs, or stones to sell yet.</div>';
+      }
+    } else if (this.shopTab === 'upgrades') {
+      for (const toolId of ['axe', 'pickaxe', 'hoe', 'watering_can']) {
+        const curTier = this.systems.toolTiers[toolId];
+        const def = ITEMS[toolId];
+        const nextTier = curTier + 1;
+        const recipe = UPGRADE_RECIPES[nextTier];
+
+        const row = document.createElement('div');
+        row.className = 'shop-row';
+        row.innerHTML = `
+          <div class="shop-item-info">
+            <img src="${this.atlas.getItemIcon(toolId, curTier)}" alt="${def.name}" />
+            <div>
+              <div class="shop-item-title">${def.name} (${TOOL_TIERS[curTier].name} Lv.${curTier})</div>
+              <div class="shop-item-desc">${
+                recipe
+                  ? `Next: ${TOOL_TIERS[nextTier].name} — ${recipe.gold}G, ${recipe.wood} Wood, ${recipe.stone} Stone${recipe.ore ? `, ${recipe.ore} Ore` : ''}`
+                  : 'Maximum Steel Tier Reached!'
+              }</div>
+            </div>
+          </div>
+          <div class="shop-item-actions">
+            <button class="retro-btn small primary" ${!recipe ? 'disabled' : ''}>${recipe ? 'Upgrade' : 'Maxed'}</button>
+          </div>
+        `;
+        if (recipe) {
+          row.querySelector('button').addEventListener('click', () => {
+            const res = this.systems.upgradeTool(toolId);
+            this.audio.play(res.ok ? 'coin' : 'error');
+            this.toast(res.msg, res.ok ? 'good' : 'warn');
+            this.refreshAll();
+          });
+        }
+        container.appendChild(row);
+      }
+
+      // Backpack Upgrade Row
+      const bpNext = BACKPACK_UPGRADES[this.systems.backpackLevel];
+      const bpRow = document.createElement('div');
+      bpRow.className = 'shop-row';
+      bpRow.innerHTML = `
+        <div class="shop-item-info">
+          <div style="font-size:28px;width:38px;text-align:center;">🎒</div>
+          <div>
+            <div class="shop-item-title">Backpack Capacity (${this.systems.slots.length} slots)</div>
+            <div class="shop-item-desc">${
+              bpNext
+                ? `Upgrade to ${bpNext.label} — ${bpNext.gold}G, ${bpNext.wood} Wood`
+                : 'Maximum Trunk Capacity Reached!'
+            }</div>
+          </div>
+        </div>
+        <div class="shop-item-actions">
+          <button class="retro-btn small primary" ${!bpNext ? 'disabled' : ''}>${bpNext ? 'Upgrade' : 'Maxed'}</button>
+        </div>
+      `;
+      if (bpNext) {
+        bpRow.querySelector('button').addEventListener('click', () => {
+          const res = this.systems.upgradeBackpack();
+          this.audio.play(res.ok ? 'coin' : 'error');
+          this.toast(res.msg, res.ok ? 'good' : 'warn');
+          this.refreshAll();
+        });
+      }
+      container.appendChild(bpRow);
+    }
+  }
+}

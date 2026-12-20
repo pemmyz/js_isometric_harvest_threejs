@@ -1,0 +1,847 @@
+import * as THREE from 'three';
+import {
+  HALF_WORLD,
+  ITEMS,
+  ROCK_TYPES,
+  SEASONS,
+  TILE_SIZE,
+  TILE_STATE,
+  TREE_TYPES,
+  WORLD_SIZE,
+} from './Config.js';
+import { PLAYER_ANIM_MAP, PLAYER_COLS, PLAYER_ROWS } from './TextureAtlas.js';
+
+export class SceneWorld {
+  constructor(scene, worldState, atlas) {
+    this.scene = scene;
+    this.world = worldState;
+    this.atlas = atlas;
+
+    this.currentSeasonId = 'spring';
+
+    // Shared geometries/materials cache
+    this.tileGeo = new THREE.BoxGeometry(1, 1, 1);
+    this.planeGeo = new THREE.PlaneGeometry(1, 1);
+    this.rockGeo = new THREE.DodecahedronGeometry(0.45, 0);
+    this.matCache = new Map();
+
+    // Ground 16px-per-tile single canvas texture
+    this.groundCanvas = document.createElement('canvas');
+    this.groundCanvas.width = WORLD_SIZE * 16;
+    this.groundCanvas.height = WORLD_SIZE * 16;
+    this.groundCtx = this.groundCanvas.getContext('2d');
+    this.groundTex = new THREE.CanvasTexture(this.groundCanvas);
+    this.groundTex.magFilter = THREE.NearestFilter;
+    this.groundTex.minFilter = THREE.NearestFilter;
+    this.groundTex.colorSpace = THREE.SRGBColorSpace;
+    this.groundTex.generateMipmaps = false;
+
+    this.groundMesh = null;
+    this.pondShimmerMesh = null;
+    this.tileObjects = new Map(); // idx -> THREE.Object3D
+    this.dropMeshes = new Map();  // uid -> THREE.Mesh
+    this.lanternLights = new Map();
+
+    // Player & cursor
+    this.playerGroup = null;
+    this.playerSprite = null;
+    this.playerShadow = null;
+    this.playerTex = null;
+    this.hoverMarkers = [];
+
+    // Lighting
+    this.hemiLight = null;
+    this.sunLight = null;
+    this.cabinLight = null;
+
+    // Particles & transient effects (ripples, thrown stones, ambient weather)
+    this.particles = [];
+    this.ripples = [];
+    this.thrownStones = [];
+    this.ambientParticles = [];
+    this.chimneyTimer = 0;
+
+    this.onTreeFallComplete = null;
+  }
+
+  init() {
+    this._setupLights();
+    this._buildGround();
+    this._buildCabinAndBin();
+    this._buildPlayer();
+    this._buildHoverMarkers();
+    this.rebuildAllObjects('spring');
+  }
+
+  _setupLights() {
+    this.hemiLight = new THREE.HemisphereLight(0xdff4ff, 0x3b4d2b, 0.85);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xfff1d6, 1.45);
+    this.sunLight.position.set(22, 34, 18);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    const d = 24;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.camera.near = 1;
+    this.sunLight.shadow.camera.far = 90;
+    this.sunLight.shadow.bias = -0.0008;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+  }
+
+  gridToWorld(gx, gz) {
+    return {
+      x: gx - HALF_WORLD + 0.5,
+      z: gz - HALF_WORLD + 0.5,
+    };
+  }
+
+  worldToGrid(wx, wz) {
+    return {
+      gx: Math.floor(wx + HALF_WORLD),
+      gz: Math.floor(wz + HALF_WORLD),
+    };
+  }
+
+  _getMat(key, factory) {
+    if (!this.matCache.has(key)) {
+      this.matCache.set(key, factory());
+    }
+    return this.matCache.get(key);
+  }
+
+  _buildGround() {
+    const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshLambertMaterial({ map: this.groundTex });
+    this.groundMesh = new THREE.Mesh(geo, mat);
+    this.groundMesh.receiveShadow = true;
+    this.scene.add(this.groundMesh);
+
+    // Subtle dark abyssal shimmer disc over the pond center
+    const pondWorld = this.gridToWorld(this.world.pondCenter.gx, this.world.pondCenter.gz);
+    const ringGeo = new THREE.CircleGeometry(2.5, 24);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x050b14,
+      transparent: true,
+      opacity: 0.45,
+    });
+    this.pondShimmerMesh = new THREE.Mesh(ringGeo, ringMat);
+    this.pondShimmerMesh.position.set(pondWorld.x, 0.012, pondWorld.z);
+    this.scene.add(this.pondShimmerMesh);
+  }
+
+  paintTile(tile, seasonId = this.currentSeasonId) {
+    let kind = 'untouched';
+    if (tile.isPond) kind = 'pond_water';
+    else if (tile.isPondBank && tile.state === TILE_STATE.UNTOUCHED) kind = 'pond_bank';
+    else if (tile.state === TILE_STATE.CLEARED) kind = 'cleared';
+    else if (tile.state === TILE_STATE.WATERED) kind = 'watered';
+    else if (tile.state >= TILE_STATE.HOED) kind = 'hoed';
+
+    const tex = this.atlas.getTerrainTexture(kind, seasonId);
+    this.groundCtx.drawImage(tex.image, tile.gx * 16, tile.gz * 16);
+    this.groundTex.needsUpdate = true;
+  }
+
+  paintAllGround(seasonId = this.currentSeasonId) {
+    this.currentSeasonId = seasonId;
+    for (const tile of this.world.tiles) {
+      let kind = 'untouched';
+      if (tile.isPond) kind = 'pond_water';
+      else if (tile.isPondBank && tile.state === TILE_STATE.UNTOUCHED) kind = 'pond_bank';
+      else if (tile.state === TILE_STATE.CLEARED) kind = 'cleared';
+      else if (tile.state === TILE_STATE.WATERED) kind = 'watered';
+      else if (tile.state >= TILE_STATE.HOED) kind = 'hoed';
+      const tex = this.atlas.getTerrainTexture(kind, seasonId);
+      this.groundCtx.drawImage(tex.image, tile.gx * 16, tile.gz * 16);
+    }
+    this.groundTex.needsUpdate = true;
+  }
+
+  _buildCabinAndBin() {
+    const { gx, gz } = this.world.cabinOrigin;
+    const pos = this.gridToWorld(gx + 0.5, gz + 0.5);
+
+    const cabin = new THREE.Group();
+    cabin.position.set(pos.x, 0, pos.z);
+
+    const wallMat = new THREE.MeshLambertMaterial({
+      map: this.atlas.getMaterialTexture('cabin_wall', '#7d4f2b'),
+    });
+    const roofMat = new THREE.MeshLambertMaterial({
+      map: this.atlas.getMaterialTexture('cabin_roof', '#873627'),
+    });
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.85, 1.35, 1.85), wallMat);
+    body.position.y = 0.675;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    cabin.add(body);
+
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(1.68, 1.1, 4), roofMat);
+    roof.position.y = 1.9;
+    roof.rotation.y = Math.PI / 4;
+    roof.castShadow = true;
+    cabin.add(roof);
+
+    // Chimney
+    const chimney = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.75, 0.32),
+      new THREE.MeshLambertMaterial({ color: '#5c5856' })
+    );
+    chimney.position.set(-0.5, 2.0, -0.4);
+    chimney.castShadow = true;
+    cabin.add(chimney);
+
+    // Door & glowing window
+    const door = new THREE.Mesh(
+      new THREE.BoxGeometry(0.5, 0.85, 0.08),
+      new THREE.MeshLambertMaterial({ color: '#452814' })
+    );
+    door.position.set(0, 0.425, 0.94);
+    cabin.add(door);
+
+    this.windowMat = new THREE.MeshBasicMaterial({ color: '#ffcf66' });
+    const win = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.4, 0.08), this.windowMat);
+    win.position.set(0.55, 0.75, 0.94);
+    cabin.add(win);
+
+    this.cabinLight = new THREE.PointLight(0xffb44d, 0, 8);
+    this.cabinLight.position.set(pos.x + 0.5, 1.4, pos.z + 1.5);
+    this.scene.add(this.cabinLight);
+    this.scene.add(cabin);
+
+    // Shipping / Merchant Bin
+    const binPos = this.gridToWorld(this.world.binPos.gx, this.world.binPos.gz);
+    const bin = new THREE.Group();
+    bin.position.set(binPos.x, 0, binPos.z);
+
+    const crate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.82, 0.62, 0.72),
+      new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('cabin_wall', '#9c6635') })
+    );
+    crate.position.y = 0.31;
+    crate.castShadow = true;
+    crate.receiveShadow = true;
+    bin.add(crate);
+
+    const lid = new THREE.Mesh(
+      new THREE.BoxGeometry(0.88, 0.14, 0.78),
+      new THREE.MeshLambertMaterial({ color: '#5c381c' })
+    );
+    lid.position.y = 0.66;
+    lid.castShadow = true;
+    bin.add(lid);
+    this.scene.add(bin);
+  }
+
+  _buildPlayer() {
+    this.playerGroup = new THREE.Group();
+
+    const shadowGeo = new THREE.CircleGeometry(0.32, 14);
+    shadowGeo.rotateX(-Math.PI / 2);
+    this.playerShadow = new THREE.Mesh(
+      shadowGeo,
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.32 })
+    );
+    this.playerShadow.position.y = 0.02;
+    this.playerGroup.add(this.playerShadow);
+
+    this.playerTex = this.atlas.getPlayerSpriteSheet();
+    const spriteMat = new THREE.SpriteMaterial({
+      map: this.playerTex,
+      transparent: true,
+      alphaTest: 0.4,
+    });
+    this.playerSprite = new THREE.Sprite(spriteMat);
+    this.playerSprite.scale.set(0.95, 1.18, 1);
+    this.playerSprite.position.y = 0.58;
+    this.playerGroup.add(this.playerSprite);
+
+    const spawnW = this.gridToWorld(this.world.spawnPos.gx, this.world.spawnPos.gz);
+    this.playerGroup.position.set(spawnW.x, 0, spawnW.z);
+    this.scene.add(this.playerGroup);
+  }
+
+  updatePlayerVisual(wx, wz, dir, animName, animTime) {
+    this.playerGroup.position.set(wx, 0, wz);
+    const info = PLAYER_ANIM_MAP[animName] || PLAYER_ANIM_MAP.idle;
+    const frame = Math.floor(animTime * info.fps) % info.frames;
+    const col = info.start + frame;
+
+    this.playerTex.offset.set(
+      col / PLAYER_COLS,
+      1 - (dir + 1) / PLAYER_ROWS
+    );
+  }
+
+  _buildHoverMarkers() {
+    for (let i = 0; i < 9; i++) {
+      const geo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.96, 0.06, 0.96));
+      const mat = new THREE.LineBasicMaterial({ color: 0xffe46b, transparent: true, opacity: 0.9 });
+      const marker = new THREE.LineSegments(geo, mat);
+      marker.position.y = 0.04;
+      marker.visible = false;
+      this.scene.add(marker);
+      this.hoverMarkers.push(marker);
+    }
+  }
+
+  setHoverTiles(coords, colorHex = 0xffe46b) {
+    for (let i = 0; i < this.hoverMarkers.length; i++) {
+      const m = this.hoverMarkers[i];
+      if (i < coords.length) {
+        const p = this.gridToWorld(coords[i][0], coords[i][1]);
+        m.position.set(p.x, 0.04, p.z);
+        m.material.color.setHex(colorHex);
+        m.visible = true;
+      } else {
+        m.visible = false;
+      }
+    }
+  }
+
+  rebuildAllObjects(seasonId) {
+    this.paintAllGround(seasonId);
+    for (const obj of this.tileObjects.values()) {
+      this.scene.remove(obj);
+    }
+    this.tileObjects.clear();
+
+    for (const light of this.lanternLights.values()) {
+      this.scene.remove(light);
+    }
+    this.lanternLights.clear();
+
+    for (const tile of this.world.tiles) {
+      this.syncTileObject(tile);
+    }
+    this.syncDrops();
+  }
+
+  syncTileObject(tile) {
+    const idx = tile.gz * this.world.size + tile.gx;
+    const prev = this.tileObjects.get(idx);
+    if (prev) {
+      this.scene.remove(prev);
+      this.tileObjects.delete(idx);
+    }
+    const prevLight = this.lanternLights.get(idx);
+    if (prevLight) {
+      this.scene.remove(prevLight);
+      this.lanternLights.delete(idx);
+    }
+
+    this.paintTile(tile, this.currentSeasonId);
+
+    if (tile.isCabin || tile.isShippingBin || tile.isPond) return;
+
+    const pos = this.gridToWorld(tile.gx, tile.gz);
+    let obj = null;
+
+    if (tile.tree) {
+      obj = this._createTreeObject(tile.tree);
+    } else if (tile.rock) {
+      obj = this._createRockObject(tile.rock);
+    } else if (tile.crop) {
+      obj = this._createCropObject(tile.crop);
+    } else if (tile.decor) {
+      obj = this._createDecorObject(tile.decor, idx, pos);
+    } else if (tile.prop) {
+      obj = this._createPropObject(tile.prop);
+    }
+
+    if (obj) {
+      obj.position.set(pos.x, 0, pos.z);
+      obj.userData.tile = tile;
+      this.scene.add(obj);
+      this.tileObjects.set(idx, obj);
+    }
+  }
+
+  _createTreeObject(tree) {
+    const def = TREE_TYPES[tree.type];
+    const group = new THREE.Group();
+    const s = def.scale;
+
+    const barkMat = this._getMat(`bark_${def.bark}`, () =>
+      new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('bark', def.bark) })
+    );
+
+    if (tree.isStump) {
+      const stump = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.2 * s, 0.28 * s, 0.42, 7),
+        barkMat
+      );
+      stump.position.y = 0.21;
+      stump.castShadow = true;
+      stump.receiveShadow = true;
+      group.add(stump);
+      return group;
+    }
+
+    // Seasonal foliage tint
+    let leafColor = def.leaf;
+    if (!def.evergreen) {
+      if (this.currentSeasonId === 'autumn') leafColor = tree.type === 'birch' ? '#e8b638' : '#c95c24';
+      else if (this.currentSeasonId === 'winter') leafColor = '#c9dce3';
+    } else if (this.currentSeasonId === 'winter') {
+      leafColor = tree.type === 'golden' ? '#e6c665' : '#4a7a68';
+    }
+
+    const leafMat = this._getMat(`leaf_${leafColor}`, () =>
+      new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('foliage', leafColor) })
+    );
+
+    const trunkH = 0.9 * s;
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14 * s, 0.22 * s, trunkH, 7),
+      barkMat
+    );
+    trunk.position.y = trunkH / 2;
+    trunk.castShadow = true;
+    trunk.receiveShadow = true;
+    group.add(trunk);
+
+    if (tree.type === 'pine') {
+      for (let i = 0; i < 3; i++) {
+        const cone = new THREE.Mesh(
+          new THREE.ConeGeometry((0.76 - i * 0.16) * s, 0.95 * s, 7),
+          leafMat
+        );
+        cone.position.y = trunkH * 0.8 + i * 0.55 * s;
+        cone.castShadow = true;
+        group.add(cone);
+      }
+    } else {
+      const crown1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.68 * s, 0), leafMat);
+      crown1.position.y = trunkH + 0.45 * s;
+      crown1.castShadow = true;
+      group.add(crown1);
+
+      const crown2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.46 * s, 0), leafMat);
+      crown2.position.set(0.24 * s, trunkH + 0.72 * s, -0.15 * s);
+      crown2.castShadow = true;
+      group.add(crown2);
+    }
+
+    return group;
+  }
+
+  _createRockObject(rock) {
+    const def = ROCK_TYPES[rock.type];
+    const mat = this._getMat(`rock_${def.color}_${def.veinColor || ''}`, () =>
+      new THREE.MeshLambertMaterial({
+        map: this.atlas.getMaterialTexture('rock', def.color, def.veinColor),
+      })
+    );
+    const mesh = new THREE.Mesh(this.rockGeo, mat);
+    mesh.scale.set(def.scale * 1.1, def.scale * 0.82, def.scale);
+    mesh.position.y = def.scale * 0.34;
+    mesh.rotation.y = (rock.hp * 1.7) % (Math.PI * 2);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  _createCropObject(crop) {
+    const tex = this.atlas.getCropTexture(crop.cropId, crop.stage);
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      alphaTest: 0.4,
+    });
+    const sprite = new THREE.Sprite(mat);
+    const size = crop.stage === 4 ? 0.88 : 0.72;
+    sprite.scale.set(size, size, 1);
+    sprite.position.y = size * 0.45;
+    return sprite;
+  }
+
+  _createPropObject(prop) {
+    if (prop.kind === 'bush') {
+      const col = this.currentSeasonId === 'autumn' ? '#a66d2e'
+        : this.currentSeasonId === 'winter' ? '#b8cfd9'
+        : '#3d8534';
+      const mat = this._getMat(`bush_${col}`, () =>
+        new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('foliage', col) })
+      );
+      const mesh = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), mat);
+      mesh.scale.set(1.15, 0.78, 1.15);
+      mesh.position.y = 0.22;
+      mesh.castShadow = true;
+      return mesh;
+    }
+
+    if (prop.kind === 'flower') {
+      if (this.currentSeasonId === 'winter') return null;
+      const colors = ['#f7df52', '#f279a7', '#89c4ff'];
+      const group = new THREE.Group();
+      const stemMat = this._getMat('flower_stem', () => new THREE.MeshLambertMaterial({ color: '#3b8233' }));
+      const petalMat = this._getMat(`flower_${prop.variant}`, () =>
+        new THREE.MeshLambertMaterial({ color: colors[prop.variant % colors.length] })
+      );
+      for (let i = 0; i < 3; i++) {
+        const ox = (i - 1) * 0.16;
+        const oz = ((i % 2) - 0.5) * 0.18;
+        const stem = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.18, 0.05), stemMat);
+        stem.position.set(ox, 0.09, oz);
+        const head = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.07, 0.11), petalMat);
+        head.position.set(ox, 0.2, oz);
+        group.add(stem, head);
+      }
+      return group;
+    }
+
+    // Grass tuft
+    const gCol = this.currentSeasonId === 'autumn' ? '#9c8338'
+      : this.currentSeasonId === 'winter' ? '#cbe0e8'
+      : '#4d9e40';
+    const mat = this._getMat(`grass_${gCol}`, () => new THREE.MeshLambertMaterial({ color: gCol }));
+    const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.24, 4), mat);
+    tuft.position.y = 0.12;
+    return tuft;
+  }
+
+  _createDecorObject(decor, idx, pos) {
+    if (decor.kind === 'fence') {
+      const mat = this._getMat('fence_wood', () =>
+        new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('cabin_wall', '#8c5a30') })
+      );
+      const group = new THREE.Group();
+      const p1 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.72, 0.16), mat);
+      p1.position.set(-0.32, 0.36, 0);
+      p1.castShadow = true;
+      const p2 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.72, 0.16), mat);
+      p2.position.set(0.32, 0.36, 0);
+      p2.castShadow = true;
+      const rail1 = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.11, 0.08), mat);
+      rail1.position.set(0, 0.52, 0);
+      const rail2 = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.11, 0.08), mat);
+      rail2.position.set(0, 0.26, 0);
+      group.add(p1, p2, rail1, rail2);
+      return group;
+    }
+
+    if (decor.kind === 'lantern') {
+      const group = new THREE.Group();
+      const post = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 0.85, 0.14),
+        new THREE.MeshLambertMaterial({ color: '#453224' })
+      );
+      post.position.y = 0.425;
+      post.castShadow = true;
+      const lamp = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 0.28, 0.24),
+        new THREE.MeshBasicMaterial({ color: '#ffdf75' })
+      );
+      lamp.position.y = 0.92;
+      group.add(post, lamp);
+
+      const light = new THREE.PointLight(0xffba52, 1.4, 7.5);
+      light.position.set(pos.x, 1.1, pos.z);
+      this.scene.add(light);
+      this.lanternLights.set(idx, light);
+      return group;
+    }
+
+    return null;
+  }
+
+  syncDrops() {
+    const activeIds = new Set(this.world.droppedItems.map((d) => d.uid));
+    for (const [uid, mesh] of this.dropMeshes.entries()) {
+      if (!activeIds.has(uid)) {
+        this.scene.remove(mesh);
+        this.dropMeshes.delete(uid);
+      }
+    }
+
+    for (const drop of this.world.droppedItems) {
+      if (this.dropMeshes.has(drop.uid)) continue;
+      const item = ITEMS[drop.itemId];
+      let color = '#c49052';
+      let scale = [0.34, 0.22, 0.22];
+      if (drop.itemId === 'stone') {
+        color = '#878e94';
+        scale = [0.28, 0.24, 0.28];
+      } else if (drop.itemId === 'ore_chunk') {
+        color = '#48c9d6';
+        scale = [0.28, 0.24, 0.28];
+      } else if (drop.itemId === 'hardwood') {
+        color = '#59341d';
+      } else if (drop.itemId === 'amber_resin') {
+        color = '#ffbe30';
+        scale = [0.24, 0.28, 0.24];
+      } else if (item && item.type === 'crop') {
+        color = '#eb8d36';
+      }
+
+      const mesh = new THREE.Mesh(
+        this.tileGeo,
+        new THREE.MeshLambertMaterial({ color })
+      );
+      mesh.scale.set(...scale);
+      mesh.castShadow = true;
+      const wp = this.gridToWorld(drop.gx, drop.gz);
+      mesh.position.set(wp.x, 0.22, wp.z);
+      this.scene.add(mesh);
+      this.dropMeshes.set(drop.uid, mesh);
+    }
+  }
+
+  spawnParticles(gx, gz, colorHex, count = 8, speed = 2.5, yStart = 0.45) {
+    const p = this.gridToWorld(gx, gz);
+    const mat = this._getMat(`part_${colorHex}`, () => new THREE.MeshBasicMaterial({ color: colorHex }));
+    for (let i = 0; i < count; i++) {
+      const mesh = new THREE.Mesh(this.tileGeo, mat);
+      const sz = 0.08 + Math.random() * 0.07;
+      mesh.scale.set(sz, sz, sz);
+      mesh.position.set(
+        p.x + (Math.random() - 0.5) * 0.25,
+        yStart + Math.random() * 0.2,
+        p.z + (Math.random() - 0.5) * 0.25
+      );
+      this.scene.add(mesh);
+      const angle = Math.random() * Math.PI * 2;
+      const spd = (0.4 + Math.random() * 0.6) * speed;
+      this.particles.push({
+        mesh,
+        vx: Math.cos(angle) * spd,
+        vy: 1.6 + Math.random() * 2.4,
+        vz: Math.sin(angle) * spd,
+        life: 0.45 + Math.random() * 0.3,
+        gravity: 9.5,
+      });
+    }
+  }
+
+  spawnPondRipple(wx, wz) {
+    const geo = new THREE.RingGeometry(0.12, 0.2, 20);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x7bc8f5,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(wx, 0.025, wz);
+    this.scene.add(mesh);
+    this.ripples.push({ mesh, life: 0.9, maxLife: 0.9 });
+  }
+
+  throwStoneIntoPond(startWx, startWz, targetGx, targetGz, onSplash) {
+    const target = this.gridToWorld(targetGx, targetGz);
+    const mesh = new THREE.Mesh(
+      this.rockGeo,
+      new THREE.MeshLambertMaterial({ color: '#868d94' })
+    );
+    mesh.scale.set(0.28, 0.24, 0.28);
+    mesh.position.set(startWx, 1.05, startWz);
+    this.scene.add(mesh);
+
+    this.thrownStones.push({
+      mesh,
+      sx: startWx,
+      sz: startWz,
+      tx: target.x,
+      tz: target.z,
+      t: 0,
+      duration: 0.48,
+      onSplash,
+    });
+  }
+
+  updateLighting(minutesOfDay, seasonId) {
+    const h = minutesOfDay / 60;
+    const season = SEASONS.find((s) => s.id === seasonId) || SEASONS[0];
+
+    let sunColor = 0xfff3d9;
+    let sunIntensity = 1.45;
+    let hemiSky = 0xdff4ff;
+    let hemiIntensity = 0.85;
+    let bgHex = 0x1e2e1f;
+    let nightFactor = 0;
+
+    if (h < 7.5) {
+      // Dawn
+      const k = Math.max(0, (h - 6) / 1.5);
+      sunColor = 0xffb878;
+      sunIntensity = 0.75 + k * 0.65;
+      hemiIntensity = 0.55 + k * 0.3;
+      nightFactor = (1 - k) * 0.45;
+      bgHex = 0x24332a;
+    } else if (h < 16.5) {
+      // Bright daytime
+      sunColor = seasonId === 'winter' ? 0xeaf6ff : 0xfff4d6;
+      sunIntensity = seasonId === 'summer' ? 1.6 : 1.4;
+      bgHex = seasonId === 'winter' ? 0x627c8c : 0x243b24;
+    } else if (h < 19.5) {
+      // Golden evening
+      const k = (h - 16.5) / 3.0;
+      sunColor = k < 0.5 ? 0xffa452 : 0xd66b49;
+      sunIntensity = 1.4 - k * 0.9;
+      hemiIntensity = 0.85 - k * 0.45;
+      nightFactor = k * 0.75;
+      bgHex = 0x29211d;
+    } else {
+      // Nighttime
+      sunColor = 0x6d8fd1;
+      sunIntensity = 0.42;
+      hemiSky = 0x2c3c61;
+      hemiIntensity = 0.38;
+      nightFactor = 1;
+      bgHex = 0x0b121c;
+    }
+
+    this.sunLight.color.setHex(sunColor);
+    this.sunLight.intensity = sunIntensity;
+    this.hemiLight.color.setHex(hemiSky);
+    this.hemiLight.intensity = hemiIntensity;
+    this.scene.background = new THREE.Color(bgHex);
+
+    // Cabin & Lantern glow at dusk/night
+    const lampGlow = nightFactor > 0.25 ? nightFactor * 1.8 : 0;
+    this.cabinLight.intensity = lampGlow;
+    this.windowMat.color.setHex(nightFactor > 0.25 ? 0xffcf66 : 0x455a64);
+    for (const light of this.lanternLights.values()) {
+      light.intensity = nightFactor > 0.25 ? 1.7 : 0.2;
+    }
+  }
+
+  update(dt, elapsed, playerWx, playerWz) {
+    // Keep sun shadow frustum centered near player
+    this.sunLight.position.set(playerWx + 20, 32, playerWz + 16);
+    this.sunLight.target.position.set(playerWx, 0, playerWz);
+
+    // Tree wobble, hit flash & falling animation
+    for (const tile of this.world.tiles) {
+      if (!tile.tree) continue;
+      const idx = tile.gz * this.world.size + tile.gx;
+      const obj = this.tileObjects.get(idx);
+      if (!obj) continue;
+
+      if (tile.tree.hitFlash > 0) {
+        tile.tree.hitFlash = Math.max(0, tile.tree.hitFlash - dt * 5);
+        obj.rotation.z = Math.sin(tile.tree.hitFlash * 28) * 0.09;
+      } else if (tile.tree.falling) {
+        tile.tree.fallAngle += dt * 3.1;
+        obj.rotation.z = tile.tree.fallDir * Math.min(Math.PI / 2, tile.tree.fallAngle);
+        if (tile.tree.fallAngle >= Math.PI / 2) {
+          tile.tree.falling = false;
+          tile.tree.isStump = true;
+          this.syncTileObject(tile);
+          if (this.onTreeFallComplete) this.onTreeFallComplete(tile);
+        }
+      } else if (!tile.tree.isStump) {
+        // Gentle wind sway
+        obj.rotation.z = Math.sin(elapsed * 1.3 + tile.gx * 0.7 + tile.gz * 0.5) * 0.018;
+      }
+    }
+
+    // Bobbing dropped items
+    for (const drop of this.world.droppedItems) {
+      const mesh = this.dropMeshes.get(drop.uid);
+      if (mesh) {
+        mesh.position.y = 0.2 + Math.sin(elapsed * 3.5 + drop.bobPhase) * 0.05;
+        mesh.rotation.y += dt * 1.4;
+      }
+    }
+
+    // Particles
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life -= dt;
+      p.vy -= p.gravity * dt;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      if (p.mesh.position.y < 0.04) {
+        p.mesh.position.y = 0.04;
+        p.vy *= -0.3;
+      }
+      if (p.life <= 0) {
+        this.scene.remove(p.mesh);
+        this.particles.splice(i, 1);
+      }
+    }
+
+    // Pond ripples
+    for (let i = this.ripples.length - 1; i >= 0; i--) {
+      const r = this.ripples[i];
+      r.life -= dt;
+      const prog = 1 - r.life / r.maxLife;
+      const s = 1 + prog * 4.5;
+      r.mesh.scale.set(s, 1, s);
+      r.mesh.material.opacity = Math.max(0, 0.85 * (1 - prog));
+      if (r.life <= 0) {
+        this.scene.remove(r.mesh);
+        r.mesh.geometry.dispose();
+        r.mesh.material.dispose();
+        this.ripples.splice(i, 1);
+      }
+    }
+
+    // Thrown stones arcing into pond
+    for (let i = this.thrownStones.length - 1; i >= 0; i--) {
+      const s = this.thrownStones[i];
+      s.t += dt;
+      const p = Math.min(1, s.t / s.duration);
+      const x = THREE.MathUtils.lerp(s.sx, s.tx, p);
+      const z = THREE.MathUtils.lerp(s.sz, s.tz, p);
+      const y = (1 - p) * 1.05 + Math.sin(p * Math.PI) * 1.45 - p * 0.4;
+      s.mesh.position.set(x, y, z);
+      s.mesh.rotation.x += dt * 9;
+      if (p >= 1) {
+        this.scene.remove(s.mesh);
+        this.spawnPondRipple(s.tx, s.tz);
+        this.spawnParticles(
+          this.worldToGrid(s.tx, s.tz).gx,
+          this.worldToGrid(s.tx, s.tz).gz,
+          0x7bc8f5,
+          12,
+          2.2,
+          0.1
+        );
+        if (s.onSplash) s.onSplash();
+        this.thrownStones.splice(i, 1);
+      }
+    }
+
+    // Chimney smoke & seasonal weather flakes/leaves
+    this.chimneyTimer -= dt;
+    if (this.chimneyTimer <= 0) {
+      this.chimneyTimer = 0.55;
+      const cPos = this.world.cabinOrigin;
+      this.spawnParticles(cPos.gx, cPos.gz, 0xc7c7c7, 1, 0.35, 2.35);
+      // Reverse gravity on last particle so smoke rises
+      const last = this.particles[this.particles.length - 1];
+      if (last) {
+        last.gravity = -0.8;
+        last.vy = 0.45;
+        last.life = 1.2;
+      }
+    }
+
+    if ((this.currentSeasonId === 'winter' || this.currentSeasonId === 'autumn') && Math.random() < 0.25) {
+      const col = this.currentSeasonId === 'winter' ? 0xffffff : 0xd96b27;
+      const rx = playerWx + (Math.random() - 0.5) * 18;
+      const rz = playerWz + (Math.random() - 0.5) * 18;
+      const g = this.worldToGrid(rx, rz);
+      this.spawnParticles(g.gx, g.gz, col, 1, 0.5, 4.5);
+      const last = this.particles[this.particles.length - 1];
+      if (last) {
+        last.gravity = 0.35;
+        last.vy = -0.7;
+        last.life = 2.2;
+      }
+    }
+  }
+}

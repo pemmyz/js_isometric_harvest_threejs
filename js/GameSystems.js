@@ -1,0 +1,322 @@
+import {
+  BACKPACK_UPGRADES,
+  DAY_END_MIN,
+  DAY_START_MIN,
+  DAYS_PER_SEASON,
+  ITEMS,
+  REAL_SEC_PER_GAME_MIN,
+  SEASONS,
+  TOOL_TIERS,
+  UPGRADE_RECIPES,
+} from './Config.js';
+
+export class GameSystems {
+  constructor(worldState) {
+    this.world = worldState;
+    this.resetNewGame();
+  }
+
+  resetNewGame() {
+    this.hp = 100;
+    this.maxHp = 100;
+    this.energy = 100;
+    this.maxEnergy = 100;
+    this.gold = 150;
+    this.xp = 0;
+    this.level = 1;
+
+    this.day = 1;
+    this.seasonIdx = 0;
+    this.minutesOfDay = DAY_START_MIN;
+    this._secAccum = 0;
+
+    this.backpackLevel = 1;
+    this.slots = new Array(BACKPACK_UPGRADES[0].slots).fill(null);
+    this.selectedQuickIdx = 0;
+
+    this.toolTiers = {
+      axe: 1,
+      pickaxe: 1,
+      hoe: 1,
+      watering_can: 1,
+    };
+    this.waterLevel = TOOL_TIERS[1].waterCap;
+
+    // Starting equipment & seeds
+    this.slots[0] = { itemId: 'axe', qty: 1 };
+    this.slots[1] = { itemId: 'pickaxe', qty: 1 };
+    this.slots[2] = { itemId: 'hoe', qty: 1 };
+    this.slots[3] = { itemId: 'watering_can', qty: 1 };
+    this.slots[4] = { itemId: 'seed_turnip', qty: 6 };
+    this.slots[5] = { itemId: 'seed_carrot', qty: 4 };
+    this.slots[6] = { itemId: 'ration', qty: 2 };
+  }
+
+  exportState() {
+    return {
+      hp: this.hp,
+      maxHp: this.maxHp,
+      energy: this.energy,
+      maxEnergy: this.maxEnergy,
+      gold: this.gold,
+      xp: this.xp,
+      level: this.level,
+      day: this.day,
+      seasonIdx: this.seasonIdx,
+      minutesOfDay: this.minutesOfDay,
+      backpackLevel: this.backpackLevel,
+      slots: this.slots,
+      selectedQuickIdx: this.selectedQuickIdx,
+      toolTiers: this.toolTiers,
+      waterLevel: this.waterLevel,
+    };
+  }
+
+  importState(data) {
+    if (!data) return;
+    this.hp = data.hp ?? 100;
+    this.maxHp = data.maxHp ?? 100;
+    this.energy = data.energy ?? 100;
+    this.maxEnergy = data.maxEnergy ?? 100;
+    this.gold = data.gold ?? 150;
+    this.xp = data.xp ?? 0;
+    this.level = data.level ?? 1;
+    this.day = data.day ?? 1;
+    this.seasonIdx = data.seasonIdx ?? 0;
+    this.minutesOfDay = data.minutesOfDay ?? DAY_START_MIN;
+    this.backpackLevel = data.backpackLevel ?? 1;
+    this.slots = data.slots || new Array(16).fill(null);
+    this.selectedQuickIdx = data.selectedQuickIdx ?? 0;
+    this.toolTiers = data.toolTiers || { axe: 1, pickaxe: 1, hoe: 1, watering_can: 1 };
+    this.waterLevel = data.waterLevel ?? TOOL_TIERS[this.toolTiers.watering_can || 1].waterCap;
+  }
+
+  getCurrentSeason() {
+    return SEASONS[this.seasonIdx % SEASONS.length];
+  }
+
+  getFormattedTime() {
+    const total = Math.floor(this.minutesOfDay);
+    const h24 = Math.floor(total / 60) % 24;
+    const m = total % 60;
+    const ampm = h24 >= 12 ? 'PM' : 'AM';
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    const mm = String(Math.floor(m / 5) * 5).padStart(2, '0');
+    return `${String(h12).padStart(2, '0')}:${mm} ${ampm}`;
+  }
+
+  updateTime(dt, onMidnight) {
+    this._secAccum += dt;
+    while (this._secAccum >= REAL_SEC_PER_GAME_MIN) {
+      this._secAccum -= REAL_SEC_PER_GAME_MIN;
+      this.minutesOfDay += 1;
+      if (this.minutesOfDay >= DAY_END_MIN) {
+        if (onMidnight) onMidnight();
+        break;
+      }
+    }
+  }
+
+  sleepAndAdvanceDay(fainted = false) {
+    const prevSeason = this.seasonIdx;
+    this.day += 1;
+    if (this.day > DAYS_PER_SEASON) {
+      this.day = 1;
+      this.seasonIdx = (this.seasonIdx + 1) % SEASONS.length;
+    }
+    const seasonChanged = this.seasonIdx !== prevSeason;
+    const season = this.getCurrentSeason();
+
+    const grown = this.world.advanceDailyCrops(season);
+    this.minutesOfDay = DAY_START_MIN;
+    this._secAccum = 0;
+
+    if (fainted) {
+      this.energy = Math.floor(this.maxEnergy * 0.65);
+      this.hp = Math.floor(this.maxHp * 0.8);
+    } else {
+      this.energy = this.maxEnergy;
+      this.hp = this.maxHp;
+    }
+
+    this.world.saveToStorage(this.exportState());
+    return { seasonChanged, season, grown };
+  }
+
+  hasEnergy(amount) {
+    return this.energy >= amount;
+  }
+
+  consumeEnergy(amount) {
+    this.energy = Math.max(0, this.energy - amount);
+  }
+
+  addXp(amount) {
+    this.xp += amount;
+    const needed = this.level * 100;
+    if (this.xp >= needed) {
+      this.xp -= needed;
+      this.level += 1;
+      this.maxEnergy += 5;
+      this.maxHp += 5;
+      this.energy = Math.min(this.maxEnergy, this.energy + 25);
+      this.hp = Math.min(this.maxHp, this.hp + 25);
+      return true;
+    }
+    return false;
+  }
+
+  getSelectedItem() {
+    const slot = this.slots[this.selectedQuickIdx];
+    return slot ? ITEMS[slot.itemId] : null;
+  }
+
+  getItemCount(itemId) {
+    let total = 0;
+    for (const s of this.slots) {
+      if (s && s.itemId === itemId) total += s.qty;
+    }
+    return total;
+  }
+
+  getUsedSlotsCount() {
+    return this.slots.filter(Boolean).length;
+  }
+
+  addItem(itemId, qty = 1) {
+    const def = ITEMS[itemId];
+    if (!def || qty <= 0) return 0;
+
+    let remaining = qty;
+    // 1. Stack onto existing slots
+    if (def.stack > 1) {
+      for (let i = 0; i < this.slots.length && remaining > 0; i++) {
+        const s = this.slots[i];
+        if (s && s.itemId === itemId && s.qty < def.stack) {
+          const take = Math.min(remaining, def.stack - s.qty);
+          s.qty += take;
+          remaining -= take;
+        }
+      }
+    }
+    // 2. Fill empty slots
+    for (let i = 0; i < this.slots.length && remaining > 0; i++) {
+      if (!this.slots[i]) {
+        const take = Math.min(remaining, def.stack);
+        this.slots[i] = { itemId, qty: take };
+        remaining -= take;
+      }
+    }
+
+    return qty - remaining;
+  }
+
+  consumeItem(itemId, qty = 1) {
+    if (this.getItemCount(itemId) < qty) return false;
+    let left = qty;
+    for (let i = this.slots.length - 1; i >= 0 && left > 0; i--) {
+      const s = this.slots[i];
+      if (s && s.itemId === itemId) {
+        const take = Math.min(left, s.qty);
+        s.qty -= take;
+        left -= take;
+        if (s.qty <= 0) this.slots[i] = null;
+      }
+    }
+    return true;
+  }
+
+  swapSlots(idxA, idxB) {
+    if (
+      idxA < 0 ||
+      idxB < 0 ||
+      idxA >= this.slots.length ||
+      idxB >= this.slots.length ||
+      idxA === idxB
+    ) {
+      return;
+    }
+    const tmp = this.slots[idxA];
+    this.slots[idxA] = this.slots[idxB];
+    this.slots[idxB] = tmp;
+  }
+
+  eatItem(itemId) {
+    const def = ITEMS[itemId];
+    if (!def || (!def.energyGain && !def.hpGain)) return false;
+    if (!this.consumeItem(itemId, 1)) return false;
+    this.energy = Math.min(this.maxEnergy, this.energy + (def.energyGain || 0));
+    this.hp = Math.min(this.maxHp, this.hp + (def.hpGain || 0));
+    return true;
+  }
+
+  buyItem(itemId, qty = 1) {
+    const def = ITEMS[itemId];
+    if (!def || !def.buyPrice) return { ok: false, msg: 'Item not for sale.' };
+    const cost = def.buyPrice * qty;
+    if (this.gold < cost) return { ok: false, msg: 'Not enough Gold!' };
+    const added = this.addItem(itemId, qty);
+    if (added === 0) return { ok: false, msg: 'Backpack is full!' };
+    this.gold -= def.buyPrice * added;
+    return { ok: true, msg: `Bought ${added}x ${def.name}` };
+  }
+
+  sellFromSlot(slotIdx, qty = 1) {
+    const s = this.slots[slotIdx];
+    if (!s) return { ok: false, msg: 'Empty slot.' };
+    const def = ITEMS[s.itemId];
+    if (!def || def.type === 'tool' || !def.sellPrice) {
+      return { ok: false, msg: 'Cannot sell this item.' };
+    }
+    const amount = Math.min(qty, s.qty);
+    const earned = def.sellPrice * amount;
+    s.qty -= amount;
+    if (s.qty <= 0) this.slots[slotIdx] = null;
+    this.gold += earned;
+    return { ok: true, earned, msg: `Sold ${amount}x ${def.name} for ${earned}G` };
+  }
+
+  upgradeTool(toolId) {
+    const currentTier = this.toolTiers[toolId];
+    if (!currentTier || currentTier >= 4) return { ok: false, msg: 'Already at max Steel tier!' };
+    const nextTier = currentTier + 1;
+    const recipe = UPGRADE_RECIPES[nextTier];
+
+    if (this.gold < recipe.gold) return { ok: false, msg: `Need ${recipe.gold}G.` };
+    if (this.getItemCount('wood') < recipe.wood) return { ok: false, msg: `Need ${recipe.wood} Wood.` };
+    if (this.getItemCount('stone') < recipe.stone) return { ok: false, msg: `Need ${recipe.stone} Stone.` };
+    if (this.getItemCount('ore_chunk') < recipe.ore) return { ok: false, msg: `Need ${recipe.ore} Ore.` };
+
+    this.gold -= recipe.gold;
+    if (recipe.wood > 0) this.consumeItem('wood', recipe.wood);
+    if (recipe.stone > 0) this.consumeItem('stone', recipe.stone);
+    if (recipe.ore > 0) this.consumeItem('ore_chunk', recipe.ore);
+
+    this.toolTiers[toolId] = nextTier;
+    if (toolId === 'watering_can') {
+      this.waterLevel = TOOL_TIERS[nextTier].waterCap;
+    }
+
+    return {
+      ok: true,
+      msg: `Upgraded ${ITEMS[toolId].name} to ${TOOL_TIERS[nextTier].name}!`,
+    };
+  }
+
+  upgradeBackpack() {
+    if (this.backpackLevel >= BACKPACK_UPGRADES.length) {
+      return { ok: false, msg: 'Backpack is already maximum size!' };
+    }
+    const next = BACKPACK_UPGRADES[this.backpackLevel];
+    if (this.gold < next.gold) return { ok: false, msg: `Need ${next.gold}G.` };
+    if (this.getItemCount('wood') < next.wood) return { ok: false, msg: `Need ${next.wood} Wood.` };
+
+    this.gold -= next.gold;
+    if (next.wood > 0) this.consumeItem('wood', next.wood);
+    this.backpackLevel = next.level;
+    while (this.slots.length < next.slots) {
+      this.slots.push(null);
+    }
+    return { ok: true, msg: `Upgraded to ${next.label}!` };
+  }
+}
