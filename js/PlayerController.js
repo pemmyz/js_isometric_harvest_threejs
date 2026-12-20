@@ -28,6 +28,8 @@ export class PlayerController {
     this.actionLock = 0;
     this.stepTimer = 0;
     this.carryingStone = false;
+    this.moveTarget = null;
+    this.mobileRun = false;
 
     // Input state
     this.keys = new Set();
@@ -55,8 +57,10 @@ export class PlayerController {
     this.wx = spawn.x;
     this.wz = spawn.z;
     this.carryingStone = false;
+    this.moveTarget = null;
     this.actionLock = 0;
     this.animName = 'idle';
+    this.sceneWorld.setWalkMarker(0, 0, false);
   }
 
   getGridPos() {
@@ -87,6 +91,98 @@ export class PlayerController {
     }
   }
 
+  handleTapOrClick(ndcX, ndcY, camera) {
+    if (this.actionLock > 0 || !this.sceneWorld.groundMesh) return;
+    this.mouseNdc.set(ndcX, ndcY);
+    this.raycaster.setFromCamera(this.mouseNdc, camera);
+    const hits = this.raycaster.intersectObject(this.sceneWorld.groundMesh);
+    if (hits.length === 0) return;
+
+    const pt = hits[0].point;
+    const g = this.sceneWorld.worldToGrid(pt.x, pt.z);
+    if (!this.world.inBounds(g.gx, g.gz)) return;
+
+    this.hoveredTile = g;
+    const tile = this.world.getTile(g.gx, g.gz);
+    const dist = Math.hypot(pt.x - this.wx, pt.z - this.wz);
+    const actionable = this._isTileActionable(tile);
+
+    // Within reach and actionable -> execute immediately
+    if (dist <= 2.25 && actionable) {
+      this.moveTarget = null;
+      this.sceneWorld.setWalkMarker(0, 0, false);
+      this.performPrimaryAction(true);
+      return;
+    }
+
+    // Otherwise walk to clicked/tapped location (and act on arrival if actionable)
+    this.moveTarget = {
+      wx: pt.x,
+      wz: pt.z,
+      gx: g.gx,
+      gz: g.gz,
+      interactOnArrive: actionable,
+      stuckTimer: 0,
+    };
+    this.sceneWorld.setWalkMarker(pt.x, pt.z, true);
+  }
+
+  _isTileActionable(tile) {
+    if (!tile) return false;
+    if (this.carryingStone) return tile.isPond;
+    if (tile.crop && tile.crop.stage >= 4) return true;
+    if (tile.isCabin || tile.isShippingBin) return true;
+
+    const sel = this.systems.getSelectedItem();
+    if (!sel) return false;
+    if (sel.id === 'stone' && tile.isPond) return true;
+    if (sel.id === 'watering_can') {
+      return (
+        tile.isPond ||
+        tile.state === TILE_STATE.HOED ||
+        tile.state === TILE_STATE.PLANTED ||
+        tile.state === TILE_STATE.GROWING ||
+        tile.state === TILE_STATE.MATURE
+      );
+    }
+    if (sel.id === 'axe') return !!(tile.tree || tile.prop || tile.decor);
+    if (sel.id === 'pickaxe') return !!tile.rock;
+    if (sel.id === 'hoe') {
+      return (
+        !tile.isPond &&
+        !tile.isCabin &&
+        !tile.isShippingBin &&
+        !tile.tree &&
+        !tile.rock &&
+        !tile.crop &&
+        !tile.decor &&
+        (tile.state === TILE_STATE.UNTOUCHED ||
+          tile.state === TILE_STATE.CLEARED ||
+          tile.state === TILE_STATE.HARVESTED)
+      );
+    }
+    if (sel.type === 'seed') {
+      return (
+        !tile.crop &&
+        (tile.state === TILE_STATE.HOED ||
+          tile.state === TILE_STATE.HARVESTED ||
+          tile.state === TILE_STATE.WATERED)
+      );
+    }
+    if (sel.type === 'sapling' || sel.type === 'decor') {
+      return (
+        !tile.isPond &&
+        !tile.isCabin &&
+        !tile.isShippingBin &&
+        !tile.tree &&
+        !tile.rock &&
+        !tile.crop &&
+        !tile.decor
+      );
+    }
+    return false;
+  }
+
   update(dt, elapsed, camera, modalsOpen) {
     if (this.gamepadActionCooldown > 0) this.gamepadActionCooldown -= dt;
 
@@ -112,7 +208,7 @@ export class PlayerController {
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) screenY -= 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) screenY += 1;
 
-    let running = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    let running = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.mobileRun;
 
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     const pad = pads && pads[0];
@@ -136,8 +232,38 @@ export class PlayerController {
 
     let moveX = screenX + screenY;
     let moveZ = -screenX + screenY;
+    let len = Math.hypot(moveX, moveZ);
 
-    const len = Math.hypot(moveX, moveZ);
+    if (len > 0.01) {
+      // Manual keyboard/gamepad cancels click-to-walk
+      this.moveTarget = null;
+      this.sceneWorld.setWalkMarker(0, 0, false);
+    } else if (this.moveTarget) {
+      const dx = this.moveTarget.wx - this.wx;
+      const dz = this.moveTarget.wz - this.wz;
+      const dist = Math.hypot(dx, dz);
+
+      if (this.moveTarget.interactOnArrive && dist <= 1.55) {
+        const t = this.moveTarget;
+        this.moveTarget = null;
+        this.sceneWorld.setWalkMarker(0, 0, false);
+        this.hoveredTile = { gx: t.gx, gz: t.gz };
+        this.performPrimaryAction(true);
+        return;
+      }
+
+      if (dist <= 0.14) {
+        this.moveTarget = null;
+        this.sceneWorld.setWalkMarker(0, 0, false);
+      } else {
+        moveX = dx;
+        moveZ = dz;
+        len = dist;
+        screenX = dx - dz;
+        screenY = dx + dz;
+      }
+    }
+
     if (len > 0.01) {
       moveX /= len;
       moveZ /= len;
@@ -146,8 +272,23 @@ export class PlayerController {
       const nextX = this.wx + moveX * speed;
       const nextZ = this.wz + moveZ * speed;
 
+      const prevX = this.wx;
+      const prevZ = this.wz;
       if (this._canStandAt(nextX, this.wz)) this.wx = nextX;
       if (this._canStandAt(this.wx, nextZ)) this.wz = nextZ;
+
+      if (this.moveTarget) {
+        const moved = Math.hypot(this.wx - prevX, this.wz - prevZ);
+        if (moved < 0.002) {
+          this.moveTarget.stuckTimer += dt;
+          if (this.moveTarget.stuckTimer > 0.3) {
+            this.moveTarget = null;
+            this.sceneWorld.setWalkMarker(0, 0, false);
+          }
+        } else {
+          this.moveTarget.stuckTimer = 0;
+        }
+      }
 
       if (Math.abs(screenX) >= Math.abs(screenY)) {
         this.dir = screenX > 0 ? 3 : 1;
@@ -260,7 +401,7 @@ export class PlayerController {
       }
     }
 
-    this.sceneWorld.setHoverTiles(coords, inReach ? 0xffe46b : 0xff6b5b);
+    this.sceneWorld.setHoverTiles(coords, inReach ? 0xffe46b : 0x7bffa8);
   }
 
   _getTargetCoords(useMouse) {
@@ -420,12 +561,17 @@ export class PlayerController {
       return;
     }
 
-    const sel = this.systems.getSelectedItem();
-    if (!sel) {
-      if (tile.isCabin) this.ui.openSleepModal();
-      else if (tile.isShippingBin) this.ui.openShop('buy');
+    if (tile.isCabin) {
+      this.ui.openSleepModal();
       return;
     }
+    if (tile.isShippingBin) {
+      this.ui.openShop('buy');
+      return;
+    }
+
+    const sel = this.systems.getSelectedItem();
+    if (!sel) return;
 
     this._faceTarget(target.gx, target.gz);
 

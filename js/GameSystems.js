@@ -1,5 +1,4 @@
 import {
-  BACKPACK_UPGRADES,
   DAY_END_MIN,
   DAY_START_MIN,
   DAYS_PER_SEASON,
@@ -7,6 +6,7 @@ import {
   REAL_SEC_PER_GAME_MIN,
   SEASONS,
   TOOL_TIERS,
+  TOTAL_BAG_SLOTS,
   UPGRADE_RECIPES,
 } from './Config.js';
 
@@ -28,10 +28,12 @@ export class GameSystems {
     this.day = 1;
     this.seasonIdx = 0;
     this.minutesOfDay = DAY_START_MIN;
+    this.playtimeSeconds = 0;
+    this.totalDaysPassed = 0;
     this._secAccum = 0;
 
-    this.backpackLevel = 1;
-    this.slots = new Array(BACKPACK_UPGRADES[0].slots).fill(null);
+    this.backpackLevel = 5;
+    this.slots = new Array(TOTAL_BAG_SLOTS).fill(null);
     this.selectedQuickIdx = 0;
 
     this.toolTiers = {
@@ -64,6 +66,8 @@ export class GameSystems {
       day: this.day,
       seasonIdx: this.seasonIdx,
       minutesOfDay: this.minutesOfDay,
+      playtimeSeconds: this.playtimeSeconds,
+      totalDaysPassed: this.totalDaysPassed,
       backpackLevel: this.backpackLevel,
       slots: this.slots,
       selectedQuickIdx: this.selectedQuickIdx,
@@ -84,8 +88,13 @@ export class GameSystems {
     this.day = data.day ?? 1;
     this.seasonIdx = data.seasonIdx ?? 0;
     this.minutesOfDay = data.minutesOfDay ?? DAY_START_MIN;
-    this.backpackLevel = data.backpackLevel ?? 1;
-    this.slots = data.slots || new Array(16).fill(null);
+    this.playtimeSeconds = data.playtimeSeconds ?? 0;
+    this.totalDaysPassed = data.totalDaysPassed ?? 0;
+    this.backpackLevel = 5;
+    this.slots = Array.isArray(data.slots) ? data.slots.slice(0, TOTAL_BAG_SLOTS) : [];
+    while (this.slots.length < TOTAL_BAG_SLOTS) {
+      this.slots.push(null);
+    }
     this.selectedQuickIdx = data.selectedQuickIdx ?? 0;
     this.toolTiers = data.toolTiers || { axe: 1, pickaxe: 1, hoe: 1, watering_can: 1 };
     this.waterLevel = data.waterLevel ?? TOOL_TIERS[this.toolTiers.watering_can || 1].waterCap;
@@ -120,6 +129,7 @@ export class GameSystems {
   sleepAndAdvanceDay(fainted = false) {
     const prevSeason = this.seasonIdx;
     this.day += 1;
+    this.totalDaysPassed += 1;
     if (this.day > DAYS_PER_SEASON) {
       this.day = 1;
       this.seasonIdx = (this.seasonIdx + 1) % SEASONS.length;
@@ -187,22 +197,24 @@ export class GameSystems {
     const def = ITEMS[itemId];
     if (!def || qty <= 0) return 0;
 
+    const maxStack = def.type === 'tool' ? 1 : Infinity;
     let remaining = qty;
-    // 1. Stack onto existing slots
-    if (def.stack > 1) {
+
+    // 1. Stack onto existing slots without limitation
+    if (maxStack > 1) {
       for (let i = 0; i < this.slots.length && remaining > 0; i++) {
         const s = this.slots[i];
-        if (s && s.itemId === itemId && s.qty < def.stack) {
-          const take = Math.min(remaining, def.stack - s.qty);
-          s.qty += take;
-          remaining -= take;
+        if (s && s.itemId === itemId && s.qty < maxStack) {
+          s.qty += remaining;
+          remaining = 0;
         }
       }
     }
+
     // 2. Fill empty slots
     for (let i = 0; i < this.slots.length && remaining > 0; i++) {
       if (!this.slots[i]) {
-        const take = Math.min(remaining, def.stack);
+        const take = maxStack === Infinity ? remaining : Math.min(remaining, maxStack);
         this.slots[i] = { itemId, qty: take };
         remaining -= take;
       }
@@ -301,22 +313,5 @@ export class GameSystems {
       ok: true,
       msg: `Upgraded ${ITEMS[toolId].name} to ${TOOL_TIERS[nextTier].name}!`,
     };
-  }
-
-  upgradeBackpack() {
-    if (this.backpackLevel >= BACKPACK_UPGRADES.length) {
-      return { ok: false, msg: 'Backpack is already maximum size!' };
-    }
-    const next = BACKPACK_UPGRADES[this.backpackLevel];
-    if (this.gold < next.gold) return { ok: false, msg: `Need ${next.gold}G.` };
-    if (this.getItemCount('wood') < next.wood) return { ok: false, msg: `Need ${next.wood} Wood.` };
-
-    this.gold -= next.gold;
-    if (next.wood > 0) this.consumeItem('wood', next.wood);
-    this.backpackLevel = next.level;
-    while (this.slots.length < next.slots) {
-      this.slots.push(null);
-    }
-    return { ok: true, msg: `Upgraded to ${next.label}!` };
   }
 }

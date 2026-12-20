@@ -2,6 +2,10 @@ export const WORLD_SIZE = 72; // 72x72 = 5,184 tiles
 export const TILE_SIZE = 1;
 export const HALF_WORLD = WORLD_SIZE / 2;
 
+export const BACKPACK_PAGES = 5;
+export const SLOTS_PER_PAGE = 24;
+export const TOTAL_BAG_SLOTS = BACKPACK_PAGES * SLOTS_PER_PAGE; // 120 slots
+
 export const DAYS_PER_SEASON = 12;
 export const DAY_START_MIN = 6 * 60; // 06:00 AM
 export const DAY_END_MIN = 24 * 60;  // 12:00 AM
@@ -187,9 +191,7 @@ export const UPGRADE_RECIPES = {
 };
 
 export const BACKPACK_UPGRADES = [
-  { level: 1, slots: 16, gold: 0, wood: 0, label: 'Traveler Satchel (16 slots)' },
-  { level: 2, slots: 24, gold: 250, wood: 20, label: 'Forester Pack (24 slots)' },
-  { level: 3, slots: 32, gold: 650, wood: 40, label: 'Homesteader Trunk (32 slots)' },
+  { level: 1, slots: TOTAL_BAG_SLOTS, gold: 0, wood: 0, label: '5-Page Homesteader Bag (120 slots)' },
 ];
 
 export const CROPS = {
@@ -307,29 +309,29 @@ export const ITEMS = {
   hoe: { id: 'hoe', name: 'Iron-Shod Hoe', type: 'tool', toolKind: 'hoe', stack: 1, desc: 'Tills cleared ground into farmable soil.' },
   watering_can: { id: 'watering_can', name: 'Watering Can', type: 'tool', toolKind: 'watering_can', stack: 1, desc: 'Waters tilled soil. Refill at the bottomless pond.' },
 
-  // Resources
-  wood: { id: 'wood', name: 'Pine & Timber Logs', type: 'resource', stack: 99, sellPrice: 6, desc: 'Freshly chopped timber. Sell or use for upgrades.' },
-  hardwood: { id: 'hardwood', name: 'Ancient Hardwood', type: 'resource', stack: 99, sellPrice: 22, desc: 'Dense timber from old-growth trees.' },
-  amber_resin: { id: 'amber_resin', name: 'Golden Resin', type: 'resource', stack: 99, sellPrice: 65, desc: 'Rare glowing sap prized by forest merchants.' },
-  stone: { id: 'stone', name: 'Stone', type: 'resource', stack: 99, sellPrice: 5, desc: 'Cleared field stone. Sell or toss into the bottomless pond.' },
-  ore_chunk: { id: 'ore_chunk', name: 'Raw Mineral Ore', type: 'resource', stack: 99, sellPrice: 35, desc: 'Valuable ore used for Iron and Steel tool upgrades.' },
+  // Resources (unlimited stack)
+  wood: { id: 'wood', name: 'Pine & Timber Logs', type: 'resource', stack: Infinity, sellPrice: 6, desc: 'Freshly chopped timber. Sell or use for upgrades.' },
+  hardwood: { id: 'hardwood', name: 'Ancient Hardwood', type: 'resource', stack: Infinity, sellPrice: 22, desc: 'Dense timber from old-growth trees.' },
+  amber_resin: { id: 'amber_resin', name: 'Golden Resin', type: 'resource', stack: Infinity, sellPrice: 65, desc: 'Rare glowing sap prized by forest merchants.' },
+  stone: { id: 'stone', name: 'Stone', type: 'resource', stack: Infinity, sellPrice: 5, desc: 'Cleared field stone. Sell or toss into the bottomless pond.' },
+  ore_chunk: { id: 'ore_chunk', name: 'Raw Mineral Ore', type: 'resource', stack: Infinity, sellPrice: 35, desc: 'Valuable ore used for Iron and Steel tool upgrades.' },
 
-  // Saplings & Decor & Food
-  sapling_oak: { id: 'sapling_oak', name: 'Oak Sapling', type: 'sapling', treeType: 'oak', stack: 20, buyPrice: 25, sellPrice: 10, desc: 'Plant on cleared ground to grow a new Oak tree.' },
-  sapling_pine: { id: 'sapling_pine', name: 'Pine Sapling', type: 'sapling', treeType: 'pine', stack: 20, buyPrice: 20, sellPrice: 8, desc: 'Plant on cleared ground to grow an evergreen Pine.' },
-  ration: { id: 'ration', name: 'Forest Berry Pie', type: 'food', stack: 20, buyPrice: 45, sellPrice: 18, energyGain: 45, hpGain: 20, desc: 'Hearty meal that restores +45 Energy and +20 HP.' },
-  decor_lantern: { id: 'decor_lantern', name: 'Farm Lantern', type: 'decor', decorKind: 'lantern', stack: 10, buyPrice: 85, sellPrice: 35, desc: 'Place on cleared ground to cast warm light at night.' },
-  decor_fence: { id: 'decor_fence', name: 'Wooden Fence', type: 'decor', decorKind: 'fence', stack: 40, buyPrice: 15, sellPrice: 5, desc: 'Rustic timber fence to border your furrows.' },
+  // Saplings & Decor & Food (unlimited stack)
+  sapling_oak: { id: 'sapling_oak', name: 'Oak Sapling', type: 'sapling', treeType: 'oak', stack: Infinity, buyPrice: 25, sellPrice: 10, desc: 'Plant on cleared ground to grow a new Oak tree.' },
+  sapling_pine: { id: 'sapling_pine', name: 'Pine Sapling', type: 'sapling', treeType: 'pine', stack: Infinity, buyPrice: 20, sellPrice: 8, desc: 'Plant on cleared ground to grow an evergreen Pine.' },
+  ration: { id: 'ration', name: 'Forest Berry Pie', type: 'food', stack: Infinity, buyPrice: 45, sellPrice: 18, energyGain: 45, hpGain: 20, desc: 'Hearty meal that restores +45 Energy and +20 HP.' },
+  decor_lantern: { id: 'decor_lantern', name: 'Farm Lantern', type: 'decor', decorKind: 'lantern', stack: Infinity, buyPrice: 85, sellPrice: 35, desc: 'Place on cleared ground to cast warm light at night.' },
+  decor_fence: { id: 'decor_fence', name: 'Wooden Fence', type: 'decor', decorKind: 'fence', stack: Infinity, buyPrice: 15, sellPrice: 5, desc: 'Rustic timber fence to border your furrows.' },
 };
 
-// Auto-generate seed & crop entries into ITEMS
+// Auto-generate seed & crop entries into ITEMS (unlimited stack)
 for (const crop of Object.values(CROPS)) {
   ITEMS[`seed_${crop.id}`] = {
     id: `seed_${crop.id}`,
     name: `${crop.name} Seeds`,
     type: 'seed',
     cropId: crop.id,
-    stack: 99,
+    stack: Infinity,
     buyPrice: crop.seedPrice,
     sellPrice: Math.floor(crop.seedPrice * 0.4),
     desc: `Plant in hoed soil. Seasons: ${crop.seasons.join(', ')}. Grows in ${crop.growthDays} days.${crop.regrowDays ? ` Regrows every ${crop.regrowDays}d.` : ''}`,
@@ -339,7 +341,7 @@ for (const crop of Object.values(CROPS)) {
     name: crop.name,
     type: 'crop',
     cropId: crop.id,
-    stack: 99,
+    stack: Infinity,
     sellPrice: crop.sellPrice,
     energyGain: crop.energyGain,
     hpGain: Math.ceil(crop.energyGain * 0.35),

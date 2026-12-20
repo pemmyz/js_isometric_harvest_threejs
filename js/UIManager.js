@@ -1,13 +1,16 @@
 import {
-  BACKPACK_UPGRADES,
+  BACKPACK_PAGES,
   CROPS,
   DEFAULT_OPTIONS,
   ITEMS,
   OPTION_META,
+  SEASONS,
   SHOP_STOCK,
+  SLOTS_PER_PAGE,
   TOOL_TIERS,
   UPGRADE_RECIPES,
 } from './Config.js';
+import { SAVE_SLOTS_COUNT, WorldState } from './WorldState.js';
 
 export class UIManager {
   constructor(systems, atlas, audio, options = DEFAULT_OPTIONS) {
@@ -17,10 +20,17 @@ export class UIManager {
     this.options = { ...DEFAULT_OPTIONS, ...options };
 
     this.inspectedSlot = null;
+    this.currentBagPage = 0;
     this.shopTab = 'buy';
     this.onSleepConfirm = null;
     this.onManualSave = null;
     this.onOptionsChange = null;
+    this.onMobileUse = null;
+    this.onMobileAct = null;
+    this.onMobileRunToggle = null;
+    this.onSelectNewSlot = null;
+    this.onSelectLoadSlot = null;
+    this._confirmAction = null;
     this._lastPrompt = null;
 
     this._bindEvents();
@@ -30,6 +40,25 @@ export class UIManager {
     document.getElementById('btn-inventory').addEventListener('click', () => this.toggleInventory());
     document.getElementById('btn-shop').addEventListener('click', () => this.toggleShop());
     document.getElementById('btn-options').addEventListener('click', () => this.toggleOptions());
+
+    const fsBtn = document.getElementById('btn-fullscreen');
+    fsBtn.addEventListener('click', () => this.toggleFullscreen());
+    document.addEventListener('fullscreenchange', () => {
+      fsBtn.textContent = document.fullscreenElement ? '🗗 Exit Fullscreen' : '⛶ Fullscreen';
+    });
+
+    document.getElementById('btn-mob-use').addEventListener('click', () => {
+      if (this.onMobileUse) this.onMobileUse();
+    });
+    document.getElementById('btn-mob-act').addEventListener('click', () => {
+      if (this.onMobileAct) this.onMobileAct();
+    });
+    document.getElementById('btn-mob-run').addEventListener('click', (e) => {
+      if (this.onMobileRunToggle) {
+        const active = this.onMobileRunToggle();
+        e.currentTarget.classList.toggle('active', active);
+      }
+    });
 
     document.getElementById('btn-options-reset').addEventListener('click', () => {
       this.options = { ...DEFAULT_OPTIONS };
@@ -52,6 +81,15 @@ export class UIManager {
       if (this.onSleepConfirm) this.onSleepConfirm();
     });
 
+    document.getElementById('btn-confirm-ok').addEventListener('click', () => {
+      document.getElementById('confirm-modal').classList.add('hidden');
+      if (this._confirmAction) {
+        const fn = this._confirmAction;
+        this._confirmAction = null;
+        fn();
+      }
+    });
+
     document.querySelectorAll('[data-close]').forEach((btn) => {
       btn.addEventListener('click', () => {
         document.getElementById(btn.dataset.close).classList.add('hidden');
@@ -68,6 +106,91 @@ export class UIManager {
     });
   }
 
+  toggleFullscreen() {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {
+        this.toast('Fullscreen blocked by browser.', 'warn');
+      });
+    } else {
+      document.exitFullscreen?.();
+    }
+  }
+
+  formatPlaytime(seconds) {
+    const s = Math.max(0, Math.floor(seconds || 0));
+    const hh = String(Math.floor(s / 3600)).padStart(2, '0');
+    const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+    const ss = String(s % 60).padStart(2, '0');
+    return `${hh}:${mm}:${ss}`;
+  }
+
+  openConfirm(message, onConfirm) {
+    document.getElementById('confirm-message').textContent = message;
+    this._confirmAction = onConfirm;
+    document.getElementById('confirm-modal').classList.remove('hidden');
+  }
+
+  renderSaveSlots() {
+    const list = document.getElementById('save-slots-list');
+    if (!list) return;
+    list.innerHTML = '';
+
+    for (let i = 0; i < SAVE_SLOTS_COUNT; i++) {
+      const summary = WorldState.getSlotSummary(i);
+      const card = document.createElement('div');
+
+      if (!summary) {
+        card.className = 'save-slot-card empty';
+        card.innerHTML = `
+          <div>
+            <div class="save-slot-title">Save Slot ${i + 1} — Empty</div>
+            <div class="save-slot-stats">No homestead saved in this slot yet.</div>
+          </div>
+          <div class="save-slot-actions">
+            <button class="retro-btn primary" data-new>🌱 New Game</button>
+          </div>
+        `;
+        card.querySelector('[data-new]').addEventListener('click', () => {
+          if (this.onSelectNewSlot) this.onSelectNewSlot(i);
+        });
+      } else {
+        const season = SEASONS[(summary.seasonIdx || 0) % SEASONS.length];
+        const timeStr = this.formatPlaytime(summary.playtimeSeconds);
+        card.className = 'save-slot-card';
+        card.innerHTML = `
+          <div>
+            <div class="save-slot-title">Save Slot ${i + 1} — ${season.icon} ${season.name} Day ${summary.day}</div>
+            <div class="save-slot-stats">
+              <span>⏱ ${timeStr}</span>
+              <span>📅 ${summary.totalDaysPassed} Days Past</span>
+              <span>🪙 ${summary.gold} G</span>
+              <span>⭐ Lv.${summary.level}</span>
+            </div>
+          </div>
+          <div class="save-slot-actions">
+            <button class="retro-btn primary" data-load>📂 Play</button>
+            <button class="retro-btn danger small" data-clear>🗑️ Clear</button>
+          </div>
+        `;
+        card.querySelector('[data-load]').addEventListener('click', () => {
+          if (this.onSelectLoadSlot) this.onSelectLoadSlot(i);
+        });
+        card.querySelector('[data-clear]').addEventListener('click', () => {
+          this.openConfirm(
+            `Clear Save Slot ${i + 1} (${season.name} Day ${summary.day}, ${summary.gold}G, Lv.${summary.level})? This cannot be undone.`,
+            () => {
+              WorldState.clearSlot(i);
+              this.renderSaveSlots();
+              this.toast(`Save Slot ${i + 1} cleared.`, 'warn');
+            }
+          );
+        });
+      }
+
+      list.appendChild(card);
+    }
+  }
+
   showHUD() {
     document.getElementById('hud').classList.remove('hidden');
     document.getElementById('title-screen').classList.add('hidden');
@@ -80,6 +203,7 @@ export class UIManager {
       !document.getElementById('shop-modal').classList.contains('hidden') ||
       !document.getElementById('sleep-modal').classList.contains('hidden') ||
       !document.getElementById('options-modal').classList.contains('hidden') ||
+      !document.getElementById('confirm-modal').classList.contains('hidden') ||
       !document.getElementById('title-screen').classList.contains('hidden')
     );
   }
@@ -89,6 +213,7 @@ export class UIManager {
     document.getElementById('shop-modal').classList.add('hidden');
     document.getElementById('sleep-modal').classList.add('hidden');
     document.getElementById('options-modal').classList.add('hidden');
+    document.getElementById('confirm-modal').classList.add('hidden');
   }
 
   toggleInventory() {
@@ -278,12 +403,29 @@ export class UIManager {
   renderInventory() {
     const s = this.systems;
     document.getElementById('bag-capacity-text').textContent =
-      `${s.getUsedSlotsCount()} / ${s.slots.length} slots`;
+      `${s.getUsedSlotsCount()} / ${s.slots.length} slots (5 Pages)`;
+
+    const pagesEl = document.getElementById('inventory-pages');
+    pagesEl.innerHTML = '';
+    for (let p = 0; p < BACKPACK_PAGES; p++) {
+      const btn = document.createElement('button');
+      btn.className = `bag-page-btn ${p === this.currentBagPage ? 'active' : ''}`;
+      btn.textContent = `Page ${p + 1}`;
+      btn.addEventListener('click', () => {
+        this.currentBagPage = p;
+        this.renderInventory();
+      });
+      pagesEl.appendChild(btn);
+    }
 
     const grid = document.getElementById('inventory-grid');
     grid.innerHTML = '';
 
-    s.slots.forEach((slot, idx) => {
+    const start = this.currentBagPage * SLOTS_PER_PAGE;
+    const end = Math.min(s.slots.length, start + SLOTS_PER_PAGE);
+
+    for (let idx = start; idx < end; idx++) {
+      const slot = s.slots[idx];
       const cell = document.createElement('div');
       cell.className = `item-slot ${!slot ? 'empty' : ''} ${this.inspectedSlot === idx ? 'selected' : ''}`;
       if (idx < 9) {
@@ -316,7 +458,7 @@ export class UIManager {
         this.renderInventory();
       });
       grid.appendChild(cell);
-    });
+    }
 
     this._renderInspector();
   }
@@ -337,6 +479,7 @@ export class UIManager {
 
     const statsParts = [`Qty: ${slot.qty}`];
     if (def.type === 'tool') statsParts.push(`Tier: ${TOOL_TIERS[tier].name} (Lv.${tier})`);
+    else statsParts.push('Stack: Unlimited');
     if (def.sellPrice) statsParts.push(`Sell: ${def.sellPrice}G`);
     if (def.energyGain) statsParts.push(`Energy: +${def.energyGain}`);
 
@@ -530,33 +673,20 @@ export class UIManager {
         container.appendChild(row);
       }
 
-      const bpNext = BACKPACK_UPGRADES[this.systems.backpackLevel];
       const bpRow = document.createElement('div');
       bpRow.className = 'shop-row';
       bpRow.innerHTML = `
         <div class="shop-item-info">
           <div style="font-size:28px;width:38px;text-align:center;">🎒</div>
           <div>
-            <div class="shop-item-title">Backpack Capacity (${this.systems.slots.length} slots)</div>
-            <div class="shop-item-desc">${
-              bpNext
-                ? `Upgrade to ${bpNext.label} — ${bpNext.gold}G, ${bpNext.wood} Wood`
-                : 'Maximum Trunk Capacity Reached!'
-            }</div>
+            <div class="shop-item-title">5-Page Homesteader Bag (${this.systems.slots.length} slots)</div>
+            <div class="shop-item-desc">All 5 pages (24 slots each) &amp; unlimited item stacking unlocked!</div>
           </div>
         </div>
         <div class="shop-item-actions">
-          <button class="retro-btn small primary" ${!bpNext ? 'disabled' : ''}>${bpNext ? 'Upgrade' : 'Maxed'}</button>
+          <button class="retro-btn small primary" disabled>Maxed</button>
         </div>
       `;
-      if (bpNext) {
-        bpRow.querySelector('button').addEventListener('click', () => {
-          const res = this.systems.upgradeBackpack();
-          this.audio.play(res.ok ? 'coin' : 'error');
-          this.toast(res.msg, res.ok ? 'good' : 'warn');
-          this.refreshAll();
-        });
-      }
       container.appendChild(bpRow);
     }
   }

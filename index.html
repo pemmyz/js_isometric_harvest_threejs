@@ -21,6 +21,9 @@
   <!-- Floating World Notifications -->
   <div id="toast-container" aria-live="polite"></div>
 
+  <!-- Top-Left Fullscreen Toggle -->
+  <button id="btn-fullscreen" class="retro-btn small fullscreen-btn" title="Toggle Fullscreen (F)">⛶ Fullscreen</button>
+
   <!-- Retro 16-bit HUD -->
   <div id="hud" class="hidden">
     <!-- Top Left: Health, Energy, Money, XP/Level -->
@@ -64,6 +67,13 @@
     <!-- Context Action Prompt (Bottom Above Quickbar) -->
     <div id="context-prompt" class="context-prompt hidden"></div>
 
+    <!-- Mobile / Touch Action Buttons -->
+    <div id="mobile-controls" class="mobile-controls">
+      <button id="btn-mob-run" class="mob-btn" title="Toggle Run">🏃<span>Run</span></button>
+      <button id="btn-mob-act" class="mob-btn" title="Interact / Harvest / Carry">✋<span>Act</span></button>
+      <button id="btn-mob-use" class="mob-btn primary" title="Use Tool / Seed">⚡<span>Use</span></button>
+    </div>
+
     <!-- Bottom Center: Quickbar & Water Gauge -->
     <div class="hud-bottom">
       <div id="water-gauge-wrap" class="water-gauge-wrap hidden">
@@ -73,7 +83,7 @@
       </div>
       <div id="quickbar" class="quickbar"></div>
       <div class="controls-hint">
-        WASD/Arrows: Move • Shift: Run • Click/Space: Use • E: Interact/Carry/Eat • 1-9/Wheel: Select • I: Bag • B: Shop • O: Options
+        WASD/Arrows or Tap: Move • Shift: Run • Click/Space: Use • E: Interact/Carry/Eat • 1-9/Wheel: Select • I: Bag • B: Shop • O: Options • F: Fullscreen
       </div>
     </div>
   </div>
@@ -83,11 +93,12 @@
     <div class="modal-window">
       <div class="modal-header">
         <h2>🎒 Backpack &amp; Tools</h2>
-        <span id="bag-capacity-text" class="sub-info">0 / 16 slots</span>
+        <span id="bag-capacity-text" class="sub-info">0 / 120 slots</span>
         <button class="close-btn" data-close="inventory-modal">✕</button>
       </div>
       <div class="modal-body split-body">
         <div>
+          <div id="inventory-pages" class="bag-pages"></div>
           <div id="inventory-grid" class="item-grid"></div>
         </div>
         <div id="item-inspector" class="inspector-panel">
@@ -149,6 +160,23 @@
     </div>
   </div>
 
+  <!-- Slot Clear Confirmation Modal -->
+  <div id="confirm-modal" class="modal confirm-top hidden" role="dialog" aria-label="Confirm Action">
+    <div class="modal-window compact">
+      <div class="modal-header">
+        <h2>⚠️ Confirm Slot Clear</h2>
+        <button class="close-btn" data-close="confirm-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-message">Are you sure you want to delete this save slot?</p>
+        <div class="modal-footer">
+          <button id="btn-confirm-ok" class="retro-btn danger">🗑️ Yes, Clear Slot</button>
+          <button class="retro-btn" data-close="confirm-modal">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Title / Start Screen -->
   <div id="title-screen" class="title-screen">
     <div class="title-card">
@@ -158,10 +186,7 @@
       <p class="tagline">
         Carve a homestead out of an untouched wilderness. Chop ancient trees, clear boulders into the bottomless pond, till the earth, and grow a thriving farm across four seasons.
       </p>
-      <div class="title-actions">
-        <button id="btn-new-game" class="retro-btn primary large">🌱 New Homestead</button>
-        <button id="btn-continue-game" class="retro-btn large hidden">📂 Continue Saved Farm</button>
-      </div>
+      <div id="save-slots-list" class="save-slots-list"></div>
     </div>
   </div>
 

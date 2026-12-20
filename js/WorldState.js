@@ -6,7 +6,8 @@ import {
   WORLD_SIZE,
 } from './Config.js';
 
-const SAVE_KEY = 'forest_furrows_save_v1';
+export const SAVE_SLOTS_COUNT = 5;
+const LEGACY_SAVE_KEY = 'forest_furrows_save_v1';
 
 export class WorldState {
   constructor() {
@@ -18,6 +19,7 @@ export class WorldState {
     this.binPos = { gx: 37, gz: 33 };
     this.pondCenter = { gx: 44, gz: 38 };
     this.spawnPos = { gx: 36, gz: 35 };
+    this.activeSlot = 0;
   }
 
   _idx(gx, gz) {
@@ -76,7 +78,7 @@ export class WorldState {
           tree: null,
           rock: null,
           crop: null,
-          prop: null, // grass, flower, bush
+          prop: null,
           decor: null,
         };
       }
@@ -133,7 +135,6 @@ export class WorldState {
         const distCenter = Math.hypot(x - cx, z - cz);
         const distPond = Math.hypot(x - this.pondCenter.gx, z - this.pondCenter.gz);
 
-        // Accessible empty clearing tiles right in front of cabin
         if (distCenter < 4.3) {
           tile.state = distCenter < 2.8 ? TILE_STATE.CLEARED : TILE_STATE.UNTOUCHED;
           if (tile.state === TILE_STATE.UNTOUCHED && this._hash2(x, z, seed + 22) > 0.65) {
@@ -142,7 +143,6 @@ export class WorldState {
           continue;
         }
 
-        // Narrow path connecting clearing -> pond bank
         const onPondPath =
           x >= 37 &&
           x <= 42 &&
@@ -155,7 +155,6 @@ export class WorldState {
           continue;
         }
 
-        // Pond bank small stones for immediate carry-and-throw fun
         if (tile.isPondBank) {
           const r = this._hash2(x, z, seed + 51);
           if (r > 0.74) {
@@ -166,7 +165,6 @@ export class WorldState {
           continue;
         }
 
-        // Dense Procedural Forest & Rocks
         const forestNoise = this._noise(x, z, 6.5, seed + 101);
         const groveNoise = this._noise(x, z, 14, seed + 202);
         const rand = this._hash2(x, z, seed + 303);
@@ -174,7 +172,6 @@ export class WorldState {
 
         const density = Math.min(0.68, 0.28 + forestNoise * 0.25 + (distCenter > 14 ? 0.14 : 0));
 
-        // Checkerboard-friendly natural spacing so player can weave/chop into groves
         if (rand < density && distPond > 3.8) {
           let treeType = 'pine';
           if (distCenter > 24 && rand2 > 0.965) {
@@ -190,21 +187,18 @@ export class WorldState {
           }
           this._placeTree(tile, treeType);
         } else if (rand > 0.86) {
-          // Rocks & Mineral deposits
           let rockType = 'small';
           if (distCenter > 18 && rand2 > 0.91) rockType = 'mineral';
           else if (distCenter > 11 && rand2 > 0.72) rockType = 'boulder';
           else if (rand2 > 0.42) rockType = 'medium';
           this._placeRock(tile, rockType);
         } else if (rand > 0.74) {
-          // Bushes, flowers & grass tufts
           const k = rand2 > 0.68 ? 'bush' : rand2 > 0.34 ? 'flower' : 'grass';
           tile.prop = { kind: k, variant: Math.floor(rand2 * 3) };
         }
       }
     }
 
-    // Ensure spawn tile is clean
     const spawnTile = this.getTile(this.spawnPos.gx, this.spawnPos.gz);
     if (spawnTile) {
       spawnTile.tree = null;
@@ -310,7 +304,6 @@ export class WorldState {
 
       const inSeason = def.seasons.includes(season.id);
       if (season.id === 'winter' || !inSeason) {
-        // Dry/frozen out-of-season crops stall
         tile.crop.wateredToday = false;
         if (tile.state === TILE_STATE.WATERED) tile.state = TILE_STATE.GROWING;
         continue;
@@ -333,12 +326,10 @@ export class WorldState {
       }
     }
 
-    // Dry any empty watered tiles overnight
     for (const tile of this.tiles) {
       if (!tile.crop && tile.state === TILE_STATE.WATERED) {
         tile.state = TILE_STATE.HOED;
       }
-      // Grow planted oak saplings after 2 days
       if (tile.tree && tile.tree.targetType && tile.tree.saplingDays !== undefined) {
         tile.tree.saplingDays++;
         if (tile.tree.saplingDays >= 2) {
@@ -350,11 +341,73 @@ export class WorldState {
     return grownCount;
   }
 
-  static hasSave() {
-    return !!localStorage.getItem(SAVE_KEY);
+  static slotKey(slotIdx) {
+    return `forest_furrows_slot_${slotIdx}_v1`;
   }
 
-  saveToStorage(gameState) {
+  static metaKey(slotIdx) {
+    return `forest_furrows_meta_${slotIdx}_v1`;
+  }
+
+  static getSlotSummary(slotIdx) {
+    // Migrate legacy single save into Slot 0 if present
+    if (slotIdx === 0 && !localStorage.getItem(WorldState.slotKey(0))) {
+      const legacy = localStorage.getItem(LEGACY_SAVE_KEY);
+      if (legacy) {
+        try {
+          const parsed = JSON.parse(legacy);
+          const gs = parsed?.gameState || {};
+          const meta = {
+            playtimeSeconds: gs.playtimeSeconds ?? 0,
+            totalDaysPassed: gs.totalDaysPassed ?? Math.max(0, (gs.day ?? 1) - 1),
+            day: gs.day ?? 1,
+            seasonIdx: gs.seasonIdx ?? 0,
+            gold: gs.gold ?? 150,
+            level: gs.level ?? 1,
+          };
+          localStorage.setItem(WorldState.slotKey(0), legacy);
+          localStorage.setItem(WorldState.metaKey(0), JSON.stringify(meta));
+          localStorage.removeItem(LEGACY_SAVE_KEY);
+        } catch {
+          // Ignore unreadable legacy save
+        }
+      }
+    }
+
+    const rawMeta = localStorage.getItem(WorldState.metaKey(slotIdx));
+    if (rawMeta) {
+      try {
+        return JSON.parse(rawMeta);
+      } catch {
+        // Fallback to full save parse
+      }
+    }
+
+    const rawSave = localStorage.getItem(WorldState.slotKey(slotIdx));
+    if (!rawSave) return null;
+    try {
+      const data = JSON.parse(rawSave);
+      const gs = data?.gameState || {};
+      return {
+        playtimeSeconds: gs.playtimeSeconds ?? 0,
+        totalDaysPassed: gs.totalDaysPassed ?? 0,
+        day: gs.day ?? 1,
+        seasonIdx: gs.seasonIdx ?? 0,
+        gold: gs.gold ?? 150,
+        level: gs.level ?? 1,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  static clearSlot(slotIdx) {
+    localStorage.removeItem(WorldState.slotKey(slotIdx));
+    localStorage.removeItem(WorldState.metaKey(slotIdx));
+  }
+
+  saveToStorage(gameState, slotIdx = this.activeSlot) {
+    this.activeSlot = slotIdx;
     const compactTiles = this.tiles.map((t) => {
       const entry = [t.state];
       if (t.isPond) entry.push('P');
@@ -380,17 +433,28 @@ export class WorldState {
     });
 
     const payload = {
-      version: 1,
+      version: 2,
       tiles: compactTiles,
       droppedItems: this.droppedItems,
       gameState,
     };
 
-    localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
+    const meta = {
+      playtimeSeconds: gameState.playtimeSeconds ?? 0,
+      totalDaysPassed: gameState.totalDaysPassed ?? 0,
+      day: gameState.day ?? 1,
+      seasonIdx: gameState.seasonIdx ?? 0,
+      gold: gameState.gold ?? 150,
+      level: gameState.level ?? 1,
+    };
+
+    localStorage.setItem(WorldState.slotKey(slotIdx), JSON.stringify(payload));
+    localStorage.setItem(WorldState.metaKey(slotIdx), JSON.stringify(meta));
   }
 
-  loadFromStorage() {
-    const raw = localStorage.getItem(SAVE_KEY);
+  loadFromStorage(slotIdx = this.activeSlot) {
+    this.activeSlot = slotIdx;
+    const raw = localStorage.getItem(WorldState.slotKey(slotIdx));
     if (!raw) return null;
     try {
       const data = JSON.parse(raw);

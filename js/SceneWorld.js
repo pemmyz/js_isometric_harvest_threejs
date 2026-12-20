@@ -4,7 +4,6 @@ import {
   HALF_WORLD,
   ITEMS,
   ROCK_TYPES,
-  SEASONS,
   TILE_STATE,
   TREE_TYPES,
   WORLD_SIZE,
@@ -49,12 +48,13 @@ export class SceneWorld {
     this.dropMeshes = new Map();  // uid -> THREE.Mesh
     this.lanternLights = new Map();
 
-    // Player & cursor
+    // Player, cursor & walk-destination ring
     this.playerGroup = null;
     this.playerSprite = null;
     this.playerShadow = null;
     this.playerTex = null;
     this.hoverMarkers = [];
+    this.walkMarker = null;
 
     // Lighting
     this.hemiLight = null;
@@ -374,6 +374,27 @@ export class SceneWorld {
       this.scene.add(marker);
       this.hoverMarkers.push(marker);
     }
+
+    const wGeo = new THREE.RingGeometry(0.22, 0.34, 18);
+    wGeo.rotateX(-Math.PI / 2);
+    const wMat = new THREE.MeshBasicMaterial({
+      color: 0x7bffa8,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+    });
+    this.walkMarker = new THREE.Mesh(wGeo, wMat);
+    this.walkMarker.position.y = 0.035;
+    this.walkMarker.visible = false;
+    this.scene.add(this.walkMarker);
+  }
+
+  setWalkMarker(wx, wz, visible) {
+    if (!this.walkMarker) return;
+    this.walkMarker.visible = visible;
+    if (visible) {
+      this.walkMarker.position.set(wx, 0.035, wz);
+    }
   }
 
   setHoverTiles(coords, colorHex = 0xffe46b) {
@@ -476,7 +497,6 @@ export class SceneWorld {
       return group;
     }
 
-    // Seasonal foliage tint
     let leafColor = def.leaf;
     if (!def.evergreen) {
       if (this.currentSeasonId === 'autumn') leafColor = tree.type === 'birch' ? '#e8b638' : '#c95c24';
@@ -829,9 +849,13 @@ export class SceneWorld {
   }
 
   update(dt, elapsed, playerWx, playerWz) {
-    // Keep sun shadow frustum centered near player
     this.sunLight.position.set(playerWx + 20, 32, playerWz + 16);
     this.sunLight.target.position.set(playerWx, 0, playerWz);
+
+    if (this.walkMarker && this.walkMarker.visible) {
+      const pulse = 1 + Math.sin(elapsed * 7) * 0.14;
+      this.walkMarker.scale.set(pulse, 1, pulse);
+    }
 
     // 1. Spatial Chunk Distance Culling
     if (this.options.chunkCulling) {
@@ -845,7 +869,7 @@ export class SceneWorld {
       }
     }
 
-    // 2. Active Tree Hit-Flash & Falling Animations (only active trees)
+    // 2. Active Tree Hit-Flash & Falling Animations
     for (const tile of this.activeTrees) {
       if (!tile.tree) {
         this.activeTrees.delete(tile);

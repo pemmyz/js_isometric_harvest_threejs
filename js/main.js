@@ -81,6 +81,25 @@ ui.onOptionsChange = (newOpts) => {
   sceneWorld.applyOptions(gameOptions);
 };
 
+ui.onMobileUse = () => {
+  audio.unlock();
+  if (gameStarted && !ui.isAnyModalOpen()) {
+    player.performPrimaryAction(false);
+  }
+};
+
+ui.onMobileAct = () => {
+  audio.unlock();
+  if (gameStarted && !ui.isAnyModalOpen()) {
+    player.performContextAction();
+  }
+};
+
+ui.onMobileRunToggle = () => {
+  player.mobileRun = !player.mobileRun;
+  return player.mobileRun;
+};
+
 let gameStarted = false;
 const camTarget = new THREE.Vector3(player.wx, 0, player.wz);
 
@@ -98,28 +117,21 @@ function handleSleep(fainted = false) {
   } else if (res.grown > 0) {
     ui.toast(`Good morning! ${res.grown} crop(s) grew overnight.`, 'good');
   } else {
-    ui.toast(`Morning of ${res.season.name} Day ${systems.day}. Progress saved.`, 'good');
+    ui.toast(`Morning of ${res.season.name} Day ${systems.day}. Saved to Slot ${worldState.activeSlot + 1}.`, 'good');
   }
 }
 
 ui.onSleepConfirm = () => handleSleep(false);
 ui.onManualSave = () => {
-  worldState.saveToStorage(systems.exportState());
+  worldState.saveToStorage(systems.exportState(), worldState.activeSlot);
   audio.play('pickup');
-  ui.toast('Game saved to localStorage!', 'good');
-  document.getElementById('btn-continue-game').classList.remove('hidden');
+  ui.toast(`Saved to Slot ${worldState.activeSlot + 1}!`, 'good');
 };
 
-// 4. Title Screen Actions
-const btnNew = document.getElementById('btn-new-game');
-const btnContinue = document.getElementById('btn-continue-game');
-
-if (WorldState.hasSave()) {
-  btnContinue.classList.remove('hidden');
-}
-
-btnNew.addEventListener('click', () => {
+// 4. Title Screen Save Slots (5 Local Slots)
+ui.onSelectNewSlot = (slotIdx) => {
   audio.unlock();
+  worldState.activeSlot = slotIdx;
   worldState.generateNewWorld();
   systems.resetNewGame();
   player.resetToSpawn();
@@ -127,12 +139,13 @@ btnNew.addEventListener('click', () => {
   camTarget.set(player.wx, 0, player.wz);
   gameStarted = true;
   ui.showHUD();
-  ui.toast('Welcome to Forest & Furrows! Clear trees, till soil & explore the pond.', 'good');
-});
+  worldState.saveToStorage(systems.exportState(), slotIdx);
+  ui.toast(`Slot ${slotIdx + 1}: New Homestead started!`, 'good');
+};
 
-btnContinue.addEventListener('click', () => {
+ui.onSelectLoadSlot = (slotIdx) => {
   audio.unlock();
-  const saved = worldState.loadFromStorage();
+  const saved = worldState.loadFromStorage(slotIdx);
   if (saved) {
     systems.importState(saved);
     player.resetToSpawn();
@@ -140,16 +153,22 @@ btnContinue.addEventListener('click', () => {
     camTarget.set(player.wx, 0, player.wz);
     gameStarted = true;
     ui.showHUD();
-    ui.toast(`Loaded ${systems.getCurrentSeason().name} Day ${systems.day}.`, 'good');
+    ui.toast(`Slot ${slotIdx + 1}: Loaded ${systems.getCurrentSeason().name} Day ${systems.day}.`, 'good');
   } else {
     ui.toast('Save data was unreadable. Starting a new homestead.', 'warn');
-    btnNew.click();
+    ui.onSelectNewSlot(slotIdx);
   }
-});
+};
 
-// 5. Input Listeners (Keyboard & Mouse)
+ui.renderSaveSlots();
+
+// 5. Input Listeners (Keyboard, Mouse & Touch)
 window.addEventListener('keydown', (e) => {
   audio.unlock();
+  if (e.code === 'KeyF') {
+    ui.toggleFullscreen();
+    return;
+  }
   if (!gameStarted) return;
 
   if (e.code === 'Escape') {
@@ -210,19 +229,33 @@ window.addEventListener('blur', () => {
   player.keys.clear();
 });
 
-renderer.domElement.addEventListener('mousemove', (e) => {
+renderer.domElement.addEventListener('pointermove', (e) => {
   const rect = renderer.domElement.getBoundingClientRect();
   player.mouseNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
   player.mouseNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 });
 
-renderer.domElement.addEventListener('mousedown', (e) => {
+let pointerDownPos = null;
+renderer.domElement.addEventListener('pointerdown', (e) => {
   audio.unlock();
   if (!gameStarted || ui.isAnyModalOpen()) return;
-  if (e.button === 0) {
-    player.performPrimaryAction(true);
-  } else if (e.button === 2) {
+  if (e.button === 2) {
     player.performContextAction();
+    return;
+  }
+  pointerDownPos = { x: e.clientX, y: e.clientY };
+});
+
+renderer.domElement.addEventListener('pointerup', (e) => {
+  if (!pointerDownPos || !gameStarted || ui.isAnyModalOpen()) return;
+  if (e.button === 2) return;
+  const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+  pointerDownPos = null;
+  if (moved <= 14) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    player.handleTapOrClick(ndcX, ndcY, camera);
   }
 });
 
@@ -263,6 +296,7 @@ renderer.setAnimationLoop(() => {
     player.update(dt, elapsed, camera, modalsOpen);
 
     if (!modalsOpen) {
+      systems.playtimeSeconds += dt;
       systems.updateTime(dt, () => handleSleep(true));
       audio.updateAmbience(dt, systems.minutesOfDay / 60, systems.getCurrentSeason().id);
     }
