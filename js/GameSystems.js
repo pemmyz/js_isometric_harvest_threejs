@@ -13,6 +13,7 @@ import {
 export class GameSystems {
   constructor(worldState) {
     this.world = worldState;
+    this.options = {};
     this.resetNewGame();
   }
 
@@ -154,10 +155,15 @@ export class GameSystems {
   }
 
   hasEnergy(amount) {
+    if (this.options?.devNoTired) return true;
     return this.energy >= amount;
   }
 
   consumeEnergy(amount) {
+    if (this.options?.devNoTired) {
+      this.energy = this.maxEnergy;
+      return;
+    }
     this.energy = Math.max(0, this.energy - amount);
   }
 
@@ -265,12 +271,13 @@ export class GameSystems {
   buyItem(itemId, qty = 1) {
     const def = ITEMS[itemId];
     if (!def || !def.buyPrice) return { ok: false, msg: 'Item not for sale.' };
+    const free = !!this.options?.devFreeMoney;
     const cost = def.buyPrice * qty;
-    if (this.gold < cost) return { ok: false, msg: 'Not enough Gold!' };
+    if (!free && this.gold < cost) return { ok: false, msg: 'Not enough Gold!' };
     const added = this.addItem(itemId, qty);
     if (added === 0) return { ok: false, msg: 'Backpack is full!' };
-    this.gold -= def.buyPrice * added;
-    return { ok: true, msg: `Bought ${added}x ${def.name}` };
+    if (!free) this.gold -= def.buyPrice * added;
+    return { ok: true, msg: `Bought ${added}x ${def.name}${free ? ' (Free)' : ''}` };
   }
 
   sellFromSlot(slotIdx, qty = 1) {
@@ -293,16 +300,19 @@ export class GameSystems {
     if (!currentTier || currentTier >= 4) return { ok: false, msg: 'Already at max Steel tier!' };
     const nextTier = currentTier + 1;
     const recipe = UPGRADE_RECIPES[nextTier];
+    const free = !!this.options?.devFreeMoney;
 
-    if (this.gold < recipe.gold) return { ok: false, msg: `Need ${recipe.gold}G.` };
-    if (this.getItemCount('wood') < recipe.wood) return { ok: false, msg: `Need ${recipe.wood} Wood.` };
-    if (this.getItemCount('stone') < recipe.stone) return { ok: false, msg: `Need ${recipe.stone} Stone.` };
-    if (this.getItemCount('ore_chunk') < recipe.ore) return { ok: false, msg: `Need ${recipe.ore} Ore.` };
+    if (!free) {
+      if (this.gold < recipe.gold) return { ok: false, msg: `Need ${recipe.gold}G.` };
+      if (this.getItemCount('wood') < recipe.wood) return { ok: false, msg: `Need ${recipe.wood} Wood.` };
+      if (this.getItemCount('stone') < recipe.stone) return { ok: false, msg: `Need ${recipe.stone} Stone.` };
+      if (this.getItemCount('ore_chunk') < recipe.ore) return { ok: false, msg: `Need ${recipe.ore} Ore.` };
 
-    this.gold -= recipe.gold;
-    if (recipe.wood > 0) this.consumeItem('wood', recipe.wood);
-    if (recipe.stone > 0) this.consumeItem('stone', recipe.stone);
-    if (recipe.ore > 0) this.consumeItem('ore_chunk', recipe.ore);
+      this.gold -= recipe.gold;
+      if (recipe.wood > 0) this.consumeItem('wood', recipe.wood);
+      if (recipe.stone > 0) this.consumeItem('stone', recipe.stone);
+      if (recipe.ore > 0) this.consumeItem('ore_chunk', recipe.ore);
+    }
 
     this.toolTiers[toolId] = nextTier;
     if (toolId === 'watering_can') {
@@ -311,7 +321,7 @@ export class GameSystems {
 
     return {
       ok: true,
-      msg: `Upgraded ${ITEMS[toolId].name} to ${TOOL_TIERS[nextTier].name}!`,
+      msg: `Upgraded ${ITEMS[toolId].name} to ${TOOL_TIERS[nextTier].name}!${free ? ' (Free)' : ''}`,
     };
   }
 }

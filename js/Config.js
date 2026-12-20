@@ -91,7 +91,7 @@ export const TREE_TYPES = {
     bark: '#593b25',
     leaf: '#3f8a36',
     evergreen: false,
-    minStumpTier: 2,
+    minStumpTier: 1,
   },
   ancient: {
     id: 'ancient',
@@ -105,7 +105,7 @@ export const TREE_TYPES = {
     bark: '#422a1b',
     leaf: '#2c6831',
     evergreen: false,
-    minStumpTier: 2,
+    minStumpTier: 1,
   },
   golden: {
     id: 'golden',
@@ -119,7 +119,7 @@ export const TREE_TYPES = {
     bark: '#7a5228',
     leaf: '#e6b83c',
     evergreen: true,
-    minStumpTier: 3,
+    minStumpTier: 1,
   },
 };
 
@@ -178,10 +178,10 @@ export const ROCK_TYPES = {
 };
 
 export const TOOL_TIERS = {
-  1: { name: 'Wooden', color: '#a07246', power: 1, aoe: [[0, 0]], waterCap: 12, energyCost: 3 },
-  2: { name: 'Copper', color: '#d47f45', power: 2, aoe: [[0, 0], [1, 0]], waterCap: 24, energyCost: 3 },
-  3: { name: 'Iron', color: '#b4c0cc', power: 4, aoe: [[0, 0], [1, 0], [-1, 0]], waterCap: 40, energyCost: 2 },
-  4: { name: 'Steel', color: '#78b8e6', power: 7, aoe: [[-1, -1], [0, -1], [1, -1], [-1, 0], [0, 0], [1, 0], [-1, 1], [0, 1], [1, 1]], waterCap: 64, energyCost: 2 },
+  1: { name: 'Wooden', color: '#a07246', power: 1, actionLock: 0.36, aoe: [[0, 0]], waterCap: 12, energyCost: 3 },
+  2: { name: 'Copper', color: '#d47f45', power: 3, actionLock: 0.25, aoe: [[0, 0], [1, 0]], waterCap: 24, energyCost: 3 },
+  3: { name: 'Iron',   color: '#b4c0cc', power: 6, actionLock: 0.18, aoe: [[0, 0], [1, 0], [-1, 0]], waterCap: 40, energyCost: 2 },
+  4: { name: 'Steel',  color: '#78b8e6', power: 12, actionLock: 0.12, aoe: [[-1, -1], [0, -1], [1, -1], [-1, 0], [0, 0], [1, 0], [-1, 1], [0, 1], [1, 1]], waterCap: 64, energyCost: 2 },
 };
 
 export const UPGRADE_RECIPES = {
@@ -304,7 +304,7 @@ export const CROPS = {
 
 export const ITEMS = {
   // Tools
-  axe: { id: 'axe', name: 'Forest Axe', type: 'tool', toolKind: 'axe', stack: 1, desc: 'Chops trees and clears stumps at higher tiers.' },
+  axe: { id: 'axe', name: 'Forest Axe', type: 'tool', toolKind: 'axe', stack: 1, desc: 'Chops any tree or stump. Upgrades fall trees much faster.' },
   pickaxe: { id: 'pickaxe', name: 'Miner Pickaxe', type: 'tool', toolKind: 'pickaxe', stack: 1, desc: 'Breaks rocks, boulders, and mineral deposits.' },
   hoe: { id: 'hoe', name: 'Iron-Shod Hoe', type: 'tool', toolKind: 'hoe', stack: 1, desc: 'Tills cleared ground into farmable soil.' },
   watering_can: { id: 'watering_can', name: 'Watering Can', type: 'tool', toolKind: 'watering_can', stack: 1, desc: 'Waters tilled soil. Refill at the bottomless pond.' },
@@ -373,6 +373,10 @@ export const DEFAULT_OPTIONS = {
   fastShadowMap: true,
   skipDistantSway: true,
   particleLimitOpt: true,
+  devFreeMoney: false,
+  devNoTired: false,
+  botMode: false,
+  coopMode: false,
 };
 
 export const OPTION_META = [
@@ -383,4 +387,8 @@ export const OPTION_META = [
   { key: 'fastShadowMap', label: 'Tight Fast Shadow Map', desc: 'Uses a viewport-fitted 1024px shadow map instead of 2048px.' },
   { key: 'skipDistantSway', label: 'Local-Only Tree Sway', desc: 'Only sways trees close to the player instead of all 800+ trees.' },
   { key: 'particleLimitOpt', label: 'Particle Cap & Weather Optimization', desc: 'Caps active particles to 55 and skips off-screen weather flakes.' },
+  { key: 'devFreeMoney', label: 'Dev Mode: Free Everything', desc: 'Shop purchases and tool upgrades cost no gold or materials.' },
+  { key: 'devNoTired', label: 'Dev Mode: Never Tired', desc: 'Infinite energy — running and using tools never exhaust the player.' },
+  { key: 'botMode', label: 'Bot Mode (Auto 6×6 Farm)', desc: 'Automatically clears trees/debris in a 6×6 grid and tills farmland.' },
+  { key: 'coopMode', label: 'Co-op Splitscreen (P2: Arrows/Enter or Pad 2)', desc: 'Single screen when players are close; splits automatically when apart.' },
 ];

@@ -126,7 +126,7 @@ export class WorldState {
       binTile.state = TILE_STATE.CLEARED;
     }
 
-    // 4. Starting Clearing & winding path to Pond
+    // 4. Starting Clearing, pond path & forest corridors
     for (let z = 0; z < this.size; z++) {
       for (let x = 0; x < this.size; x++) {
         const tile = this.getTile(x, z);
@@ -152,6 +152,20 @@ export class WorldState {
           if (this._hash2(x, z, seed + 44) > 0.7) {
             tile.prop = { kind: 'grass', variant: 0 };
           }
+          continue;
+        }
+
+        // Carve navigable corridors through the dense forest (N/S/E/W trails)
+        const onWestCorridor = x < cx - 3 && x >= 4 && Math.abs(z - (cz + Math.sin(x * 0.25) * 1.6)) < 1.35;
+        const onEastCorridor = x > this.pondCenter.gx + 2 && x < this.size - 4 && Math.abs(z - (this.pondCenter.gz + Math.sin(x * 0.2) * 1.4)) < 1.35;
+        const onNorthCorridor = z < this.cabinOrigin.gz - 1 && z >= 4 && Math.abs(x - (cx + Math.cos(z * 0.24) * 1.6)) < 1.35;
+        const onSouthCorridor = z > cz + 3 && z < this.size - 4 && Math.abs(x - (cx + Math.sin(z * 0.22) * 1.6)) < 1.35;
+
+        if (onWestCorridor || onEastCorridor || onNorthCorridor || onSouthCorridor) {
+          tile.state = TILE_STATE.CLEARED;
+          tile.tree = null;
+          tile.rock = null;
+          tile.prop = null;
           continue;
         }
 
@@ -269,6 +283,118 @@ export class WorldState {
     if (tile.rock) return false;
     if (tile.decor && tile.decor.kind === 'fence') return false;
     return true;
+  }
+
+  findPathAStar(startGx, startGz, goalGx, goalGz, allowAdjacentGoal = false, maxNodes = 1800) {
+    if (!this.inBounds(startGx, startGz) || !this.inBounds(goalGx, goalGz)) return null;
+
+    let targetGx = goalGx;
+    let targetGz = goalGz;
+
+    if (!this.isWalkable(targetGx, targetGz)) {
+      if (!allowAdjacentGoal) return null;
+      // Pick closest walkable neighbor around the clicked obstacle
+      let best = null;
+      let bestDist = Infinity;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dz === 0) continue;
+          const nx = targetGx + dx;
+          const nz = targetGz + dz;
+          if (!this.isWalkable(nx, nz)) continue;
+          const d = Math.hypot(nx - startGx, nz - startGz);
+          if (d < bestDist) {
+            bestDist = d;
+            best = { gx: nx, gz: nz };
+          }
+        }
+      }
+      if (!best) return null;
+      targetGx = best.gx;
+      targetGz = best.gz;
+    }
+
+    if (startGx === targetGx && startGz === targetGz) return [];
+
+    const size = this.size;
+    const key = (x, z) => z * size + x;
+    const startKey = key(startGx, startGz);
+    const goalKey = key(targetGx, targetGz);
+
+    const open = [startKey];
+    const inOpen = new Uint8Array(size * size);
+    const closed = new Uint8Array(size * size);
+    const cameFrom = new Int32Array(size * size).fill(-1);
+    const gScore = new Float32Array(size * size).fill(Infinity);
+    const fScore = new Float32Array(size * size).fill(Infinity);
+
+    const h = (x, z) => Math.hypot(targetGx - x, targetGz - z);
+
+    inOpen[startKey] = 1;
+    gScore[startKey] = 0;
+    fScore[startKey] = h(startGx, startGz);
+
+    const dirs = [
+      [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+      [1, 1, 1.414], [-1, 1, 1.414], [1, -1, 1.414], [-1, -1, 1.414],
+    ];
+
+    let visited = 0;
+    while (open.length > 0 && visited < maxNodes) {
+      let bestIdx = 0;
+      for (let i = 1; i < open.length; i++) {
+        if (fScore[open[i]] < fScore[open[bestIdx]]) bestIdx = i;
+      }
+
+      const current = open[bestIdx];
+      open[bestIdx] = open[open.length - 1];
+      open.pop();
+      inOpen[current] = 0;
+
+      if (current === goalKey) {
+        const path = [];
+        let cur = current;
+        while (cur !== startKey && cur !== -1) {
+          path.push({ gx: cur % size, gz: Math.floor(cur / size) });
+          cur = cameFrom[cur];
+        }
+        path.reverse();
+        return path;
+      }
+
+      closed[current] = 1;
+      visited++;
+
+      const cx = current % size;
+      const cz = Math.floor(current / size);
+
+      for (const [dx, dz, cost] of dirs) {
+        const nx = cx + dx;
+        const nz = cz + dz;
+        if (!this.isWalkable(nx, nz)) continue;
+
+        // Avoid squeezing diagonally between two blocked tiles
+        if (dx !== 0 && dz !== 0) {
+          if (!this.isWalkable(cx + dx, cz) || !this.isWalkable(cx, cz + dz)) continue;
+        }
+
+        const nKey = key(nx, nz);
+        if (closed[nKey]) continue;
+
+        const tentativeG = gScore[current] + cost;
+        if (tentativeG < gScore[nKey]) {
+          cameFrom[nKey] = current;
+          gScore[nKey] = tentativeG;
+          fScore[nKey] = tentativeG + h(nx, nz);
+          if (!inOpen[nKey]) {
+            open.push(nKey);
+            inOpen[nKey] = 1;
+          }
+        }
+      }
+    }
+
+    return null;
   }
 
   isNearPond(gx, gz) {

@@ -48,13 +48,26 @@ export class SceneWorld {
     this.dropMeshes = new Map();  // uid -> THREE.Mesh
     this.lanternLights = new Map();
 
-    // Player, cursor & walk-destination ring
+    // Cabin interior
+    this.inInterior = false;
+    this.interiorGroup = null;
+    this.interiorFireLight = null;
+    this.outdoorCabinGroup = null;
+    this.outdoorBinGroup = null;
+
+    // Player 1, cursor, focus & walk-destination ring
     this.playerGroup = null;
     this.playerSprite = null;
     this.playerShadow = null;
     this.playerTex = null;
     this.hoverMarkers = [];
+    this.focusMarker = null;
     this.walkMarker = null;
+
+    // Co-op Player 2
+    this.player2Group = null;
+    this.player2Sprite = null;
+    this.player2Tex = null;
 
     // Lighting
     this.hemiLight = null;
@@ -74,7 +87,9 @@ export class SceneWorld {
     this._setupLights();
     this._buildGround();
     this._buildCabinAndBin();
+    this._buildInterior();
     this._buildPlayer();
+    this._buildPlayer2();
     this._buildHoverMarkers();
     this.rebuildAllObjects('spring');
   }
@@ -104,7 +119,7 @@ export class SceneWorld {
       this.sunLight.shadow.camera.updateProjectionMatrix();
     }
 
-    if (!this.options.chunkCulling) {
+    if (!this.options.chunkCulling && !this.inInterior) {
       for (const grp of this.chunkGroups.values()) {
         grp.visible = true;
       }
@@ -174,6 +189,7 @@ export class SceneWorld {
       grp = new THREE.Group();
       grp.userData.cx = cx;
       grp.userData.cz = cz;
+      grp.visible = !this.inInterior;
       this.scene.add(grp);
       this.chunkGroups.set(key, grp);
     }
@@ -298,6 +314,7 @@ export class SceneWorld {
     this.scene.add(this.cabinLight);
     this.scene.add(cabin);
     this._freezeMatrix(cabin);
+    this.outdoorCabinGroup = cabin;
 
     // Shipping / Merchant Bin
     const binPos = this.gridToWorld(this.world.binPos.gx, this.world.binPos.gz);
@@ -322,6 +339,153 @@ export class SceneWorld {
     bin.add(lid);
     this.scene.add(bin);
     this._freezeMatrix(bin);
+    this.outdoorBinGroup = bin;
+  }
+
+  _buildInterior() {
+    this.interiorGroup = new THREE.Group();
+    this.interiorGroup.visible = false;
+
+    const wallMat = new THREE.MeshLambertMaterial({
+      map: this.atlas.getMaterialTexture('cabin_wall', '#6e4526'),
+    });
+    const floorMat = new THREE.MeshLambertMaterial({
+      map: this.atlas.getMaterialTexture('cabin_wall', '#9c6c41'),
+    });
+
+    // Wooden floor (8 x 6)
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(8, 0.25, 6), floorMat);
+    floor.position.y = -0.125;
+    floor.receiveShadow = true;
+    floor.userData.interiorKind = 'floor';
+    this.interiorGroup.add(floor);
+
+    // Back-left (-X) and back-right (-Z) walls facing the isometric camera
+    const backWallZ = new THREE.Mesh(new THREE.BoxGeometry(8.2, 3.2, 0.28), wallMat);
+    backWallZ.position.set(0, 1.6, -3.0);
+    backWallZ.receiveShadow = true;
+    backWallZ.userData.interiorKind = 'wall';
+    this.interiorGroup.add(backWallZ);
+
+    const backWallX = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.2, 6.2), wallMat);
+    backWallX.position.set(-4.0, 1.6, 0);
+    backWallX.receiveShadow = true;
+    backWallX.userData.interiorKind = 'wall';
+    this.interiorGroup.add(backWallX);
+
+    // Woven rug
+    const rug = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 0.04, 2.2),
+      new THREE.MeshLambertMaterial({ color: '#9c3a2d' })
+    );
+    rug.position.set(0.2, 0.02, 0.2);
+    rug.receiveShadow = true;
+    rug.userData.interiorKind = 'floor';
+    this.interiorGroup.add(rug);
+
+    // Cozy Bed (-2.5, -1.55)
+    const bed = new THREE.Group();
+    bed.position.set(-2.5, 0, -1.55);
+    const frame = new THREE.Mesh(
+      new THREE.BoxGeometry(1.75, 0.35, 2.2),
+      new THREE.MeshLambertMaterial({ color: '#523118' })
+    );
+    frame.position.y = 0.18;
+    frame.castShadow = true;
+    const mattress = new THREE.Mesh(
+      new THREE.BoxGeometry(1.58, 0.2, 2.02),
+      new THREE.MeshLambertMaterial({ color: '#f2e8d5' })
+    );
+    mattress.position.y = 0.42;
+    const blanket = new THREE.Mesh(
+      new THREE.BoxGeometry(1.62, 0.23, 1.38),
+      new THREE.MeshLambertMaterial({ color: '#b83c32' })
+    );
+    blanket.position.set(0, 0.45, 0.32);
+    const pillow = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 0.18, 0.42),
+      new THREE.MeshLambertMaterial({ color: '#fff8eb' })
+    );
+    pillow.position.set(0, 0.56, -0.7);
+    bed.add(frame, mattress, blanket, pillow);
+    bed.traverse((child) => { child.userData.interiorKind = 'bed'; });
+    this.interiorGroup.add(bed);
+
+    // Stone Fireplace (0.4, -2.58)
+    const fp = new THREE.Group();
+    fp.position.set(0.4, 0, -2.58);
+    const fpBody = new THREE.Mesh(
+      new THREE.BoxGeometry(1.5, 2.0, 0.65),
+      new THREE.MeshLambertMaterial({ color: '#5c5b59' })
+    );
+    fpBody.position.y = 1.0;
+    const fpFire = new THREE.Mesh(
+      new THREE.BoxGeometry(0.65, 0.42, 0.25),
+      new THREE.MeshBasicMaterial({ color: '#ff9233' })
+    );
+    fpFire.position.set(0, 0.25, 0.26);
+    fp.add(fpBody, fpFire);
+    fp.traverse((child) => { child.userData.interiorKind = 'wall'; });
+    this.interiorGroup.add(fp);
+
+    this.interiorFireLight = new THREE.PointLight(0xffaa44, 2.2, 12);
+    this.interiorFireLight.position.set(0.4, 1.2, -1.8);
+    this.interiorGroup.add(this.interiorFireLight);
+
+    // Merchant / Ledger Desk (2.5, -1.7)
+    const desk = new THREE.Mesh(
+      new THREE.BoxGeometry(1.7, 0.72, 1.0),
+      new THREE.MeshLambertMaterial({ color: '#6b4223' })
+    );
+    desk.position.set(2.5, 0.36, -1.7);
+    desk.castShadow = true;
+    desk.userData.interiorKind = 'desk';
+    this.interiorGroup.add(desk);
+
+    const lamp = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.32, 0.24),
+      new THREE.MeshBasicMaterial({ color: '#ffe47a' })
+    );
+    lamp.position.set(2.5, 0.88, -1.7);
+    lamp.userData.interiorKind = 'desk';
+    this.interiorGroup.add(lamp);
+
+    // Exit Doormat (0, 2.25)
+    const matExit = new THREE.Mesh(
+      new THREE.BoxGeometry(1.3, 0.04, 0.75),
+      new THREE.MeshLambertMaterial({ color: '#c9a66b' })
+    );
+    matExit.position.set(0, 0.02, 2.25);
+    matExit.userData.interiorKind = 'exit';
+    this.interiorGroup.add(matExit);
+
+    this.scene.add(this.interiorGroup);
+  }
+
+  setInteriorMode(active) {
+    this.inInterior = active;
+    this.interiorGroup.visible = active;
+    this.groundMesh.visible = !active;
+    this.pondShimmerMesh.visible = !active;
+    if (this.outdoorCabinGroup) this.outdoorCabinGroup.visible = !active;
+    if (this.outdoorBinGroup) this.outdoorBinGroup.visible = !active;
+    this.cabinLight.visible = !active;
+
+    for (const grp of this.chunkGroups.values()) {
+      grp.visible = !active;
+    }
+    for (const mesh of this.dropMeshes.values()) {
+      mesh.visible = !active;
+    }
+    for (const light of this.lanternLights.values()) {
+      light.visible = !active;
+    }
+    if (active) {
+      this.setHoverTiles([]);
+      this.setFocusTile(0, 0, false);
+      this.setWalkMarker(0, 0, false);
+      this.scene.background = new THREE.Color(0x160f0a);
+    }
   }
 
   _buildPlayer() {
@@ -364,6 +528,49 @@ export class SceneWorld {
     );
   }
 
+  _buildPlayer2() {
+    this.player2Group = new THREE.Group();
+    this.player2Group.visible = false;
+
+    const shadowGeo = new THREE.CircleGeometry(0.32, 12);
+    shadowGeo.rotateX(-Math.PI / 2);
+    const shadow = new THREE.Mesh(
+      shadowGeo,
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.32 })
+    );
+    shadow.position.y = 0.02;
+    this.player2Group.add(shadow);
+
+    this.player2Tex = this.atlas.getPlayerSpriteSheet().clone();
+    this.player2Tex.needsUpdate = true;
+    const spriteMat = new THREE.SpriteMaterial({
+      map: this.player2Tex,
+      color: 0x99d9ff, // Crisp blue tint to distinguish Player 2
+      transparent: true,
+      alphaTest: 0.4,
+    });
+    this.player2Sprite = new THREE.Sprite(spriteMat);
+    this.player2Sprite.scale.set(0.95, 1.18, 1);
+    this.player2Sprite.position.y = 0.58;
+    this.player2Group.add(this.player2Sprite);
+
+    this.scene.add(this.player2Group);
+  }
+
+  updatePlayer2Visual(visible, wx, wz, dir, animName, animTime) {
+    if (!this.player2Group) return;
+    this.player2Group.visible = visible && !this.inInterior;
+    if (!visible) return;
+    this.player2Group.position.set(wx, 0, wz);
+    const info = PLAYER_ANIM_MAP[animName] || PLAYER_ANIM_MAP.idle;
+    const frame = Math.floor(animTime * info.fps) % info.frames;
+    const col = info.start + frame;
+    this.player2Tex.offset.set(
+      col / PLAYER_COLS,
+      1 - (dir + 1) / PLAYER_ROWS
+    );
+  }
+
   _buildHoverMarkers() {
     const geo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.96, 0.06, 0.96));
     for (let i = 0; i < 9; i++) {
@@ -387,6 +594,13 @@ export class SceneWorld {
     this.walkMarker.position.y = 0.035;
     this.walkMarker.visible = false;
     this.scene.add(this.walkMarker);
+
+    const fGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.02, 0.1, 1.02));
+    const fMat = new THREE.LineBasicMaterial({ color: 0xff8c2b, transparent: true, opacity: 0.95 });
+    this.focusMarker = new THREE.LineSegments(fGeo, fMat);
+    this.focusMarker.position.y = 0.055;
+    this.focusMarker.visible = false;
+    this.scene.add(this.focusMarker);
   }
 
   setWalkMarker(wx, wz, visible) {
@@ -411,6 +625,15 @@ export class SceneWorld {
     }
   }
 
+  setFocusTile(gx, gz, visible) {
+    if (!this.focusMarker) return;
+    this.focusMarker.visible = visible;
+    if (visible) {
+      const p = this.gridToWorld(gx, gz);
+      this.focusMarker.position.set(p.x, 0.055, p.z);
+    }
+  }
+
   rebuildAllObjects(seasonId) {
     this.paintAllGround(seasonId);
     for (const obj of this.tileObjects.values()) {
@@ -429,6 +652,12 @@ export class SceneWorld {
     }
     this.groundTex.needsUpdate = true;
     this.syncDrops();
+
+    if (this.inInterior) {
+      for (const grp of this.chunkGroups.values()) grp.visible = false;
+      for (const mesh of this.dropMeshes.values()) mesh.visible = false;
+      for (const light of this.lanternLights.values()) light.visible = false;
+    }
   }
 
   syncTileObject(tile, repaint = true) {
@@ -682,6 +911,7 @@ export class SceneWorld {
 
       const light = new THREE.PointLight(0xffba52, 1.4, 7.5);
       light.position.set(pos.x, 1.1, pos.z);
+      light.visible = !this.inInterior;
       this.scene.add(light);
       this.lanternLights.set(idx, light);
       return group;
@@ -723,6 +953,7 @@ export class SceneWorld {
       const mesh = new THREE.Mesh(this.tileGeo, mat);
       mesh.scale.set(...scale);
       mesh.castShadow = !this.options.lowPolyGeometry;
+      mesh.visible = !this.inInterior;
       const wp = this.gridToWorld(drop.gx, drop.gz);
       mesh.position.set(wp.x, 0.22, wp.z);
       this.scene.add(mesh);
@@ -796,6 +1027,17 @@ export class SceneWorld {
   }
 
   updateLighting(minutesOfDay, seasonId) {
+    if (this.inInterior) {
+      this.sunLight.color.setHex(0xffe0b5);
+      this.sunLight.intensity = 0.85;
+      this.hemiLight.color.setHex(0xffdfc2);
+      this.hemiLight.intensity = 0.72;
+      if (!this.scene.background || this.scene.background.getHex() !== 0x160f0a) {
+        this.scene.background = new THREE.Color(0x160f0a);
+      }
+      return;
+    }
+
     const h = minutesOfDay / 60;
 
     let sunColor = 0xfff3d9;
@@ -851,6 +1093,17 @@ export class SceneWorld {
   update(dt, elapsed, playerWx, playerWz) {
     this.sunLight.position.set(playerWx + 20, 32, playerWz + 16);
     this.sunLight.target.position.set(playerWx, 0, playerWz);
+
+    if (this.inInterior) {
+      if (this.interiorFireLight) {
+        this.interiorFireLight.intensity = 2.0 + Math.sin(elapsed * 9) * 0.25;
+      }
+      if (this.walkMarker && this.walkMarker.visible) {
+        const pulse = 1 + Math.sin(elapsed * 7) * 0.14;
+        this.walkMarker.scale.set(pulse, 1, pulse);
+      }
+      return;
+    }
 
     if (this.walkMarker && this.walkMarker.visible) {
       const pulse = 1 + Math.sin(elapsed * 7) * 0.14;

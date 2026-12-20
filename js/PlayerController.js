@@ -29,13 +29,39 @@ export class PlayerController {
     this.stepTimer = 0;
     this.carryingStone = false;
     this.moveTarget = null;
+    this.path = [];
     this.mobileRun = false;
+
+    // Options & Cabin interior state
+    this.options = {};
+    this.inInterior = false;
+    this.outdoorReturn = { wx: spawn.x, wz: spawn.z };
+    this.interiorTarget = null;
+
+    // Gamepad left-stick virtual cursor
+    this.gamepadCursorActive = false;
+    this.gamepadCursorEl = document.getElementById('gamepad-cursor');
+
+    // Bot Mode (6x6 automated clearing & farming)
+    this.botOrigin = null;
+    this.botActionCooldown = 0;
+
+    // Co-op Player 2 state
+    this.p2 = {
+      wx: spawn.x + 1.0,
+      wz: spawn.z,
+      dir: 0,
+      animName: 'idle',
+      animTime: 0,
+      actionLock: 0,
+    };
 
     // Input state
     this.keys = new Set();
     this.mouseNdc = new THREE.Vector2(0, 0);
     this.raycaster = new THREE.Raycaster();
     this.hoveredTile = null;
+    this.lastClickedTile = null;
     this.gamepadActionCooldown = 0;
 
     // Hook tree fall completion
@@ -52,12 +78,234 @@ export class PlayerController {
     };
   }
 
+  setOptions(options) {
+    const prevBot = this.options.botMode;
+    this.options = { ...options };
+    this.systems.options = this.options;
+
+    if (this.options.botMode && !prevBot) {
+      const pg = this.getGridPos();
+      this.botOrigin = {
+        gx: Math.max(1, Math.min(WORLD_SIZE - 7, pg.gx - 3)),
+        gz: Math.max(1, Math.min(WORLD_SIZE - 7, pg.gz - 3)),
+      };
+      this.ui.toast('Bot Mode ON: Clearing 6×6 grid into farmland...', 'good');
+    } else if (!this.options.botMode && prevBot) {
+      this.botOrigin = null;
+      this.path = [];
+      this.moveTarget = null;
+      this.ui.toast('Bot Mode OFF.');
+    }
+  }
+
+  enterInterior() {
+    this.outdoorReturn = { wx: this.wx, wz: this.wz };
+    this.inInterior = true;
+    this.wx = 0;
+    this.wz = 1.65;
+    this.dir = 2; // facing into the room
+    this.path = [];
+    this.moveTarget = null;
+    this.interiorTarget = null;
+    this.lastClickedTile = null;
+    this.sceneWorld.setFocusTile(0, 0, false);
+    this.sceneWorld.setWalkMarker(0, 0, false);
+    this.sceneWorld.setInteriorMode(true);
+    this.audio.play('pickup');
+    this.ui.toast('Entered Cozy Cabin. Click floor to move, bed to save & sleep.');
+  }
+
+  exitInterior() {
+    this.inInterior = false;
+    this.wx = this.outdoorReturn.wx;
+    this.wz = this.outdoorReturn.wz;
+    this.dir = 0;
+    this.path = [];
+    this.moveTarget = null;
+    this.interiorTarget = null;
+    this.sceneWorld.setWalkMarker(0, 0, false);
+    this.sceneWorld.setInteriorMode(false);
+    this.audio.play('step');
+  }
+
+  _interactBed() {
+    // Save immediately when clicking/using the bed, and offer Sleep Until Morning
+    if (this.ui.onManualSave) this.ui.onManualSave();
+    this.ui.openSleepModal();
+  }
+
+  _canStandInterior(nx, nz) {
+    if (nx < -3.45 || nx > 3.45 || nz < -2.35 || nz > 2.5) return false;
+    const inBed = nx < -1.35 && nz < -0.25;
+    const inDesk = nx > 1.4 && nz < -0.95;
+    const inFireplace = nx > -0.55 && nx < 1.35 && nz < -2.0;
+    return !inBed && !inDesk && !inFireplace;
+  }
+
+  _handleInteriorClick(ndcX, ndcY, camera) {
+    this.mouseNdc.set(ndcX, ndcY);
+    this.raycaster.setFromCamera(this.mouseNdc, camera);
+
+    const hits = this.raycaster.intersectObject(this.sceneWorld.interiorGroup, true);
+
+    // Clicked outside the cabin base (the black void all around) -> go outside
+    if (hits.length === 0) {
+      this.exitInterior();
+      return;
+    }
+
+    const hit = hits[0];
+    let kind = null;
+    let obj = hit.object;
+    while (obj && !kind) {
+      kind = obj.userData?.interiorKind || null;
+      obj = obj.parent;
+    }
+
+    if (kind === 'exit') {
+      this.exitInterior();
+      return;
+    }
+
+    if (kind === 'bed') {
+      const dist = Math.hypot(this.wx + 2.2, this.wz + 0.9);
+      if (dist <= 2.1) {
+        this.interiorTarget = null;
+        this.sceneWorld.setWalkMarker(0, 0, false);
+        this._interactBed();
+      } else {
+        this.interiorTarget = { wx: -1.0, wz: -0.9, onArrive: 'bed', stuckTimer: 0 };
+        this.sceneWorld.setWalkMarker(-1.0, -0.9, true);
+      }
+      return;
+    }
+
+    if (kind === 'desk') {
+      const dist = Math.hypot(this.wx - 2.3, this.wz + 1.0);
+      if (dist <= 2.0) {
+        this.interiorTarget = null;
+        this.sceneWorld.setWalkMarker(0, 0, false);
+        this.ui.openShop('buy');
+      } else {
+        this.interiorTarget = { wx: 1.1, wz: -1.0, onArrive: 'desk', stuckTimer: 0 };
+        this.sceneWorld.setWalkMarker(1.1, -1.0, true);
+      }
+      return;
+    }
+
+    if (kind === 'floor') {
+      const tx = THREE.MathUtils.clamp(hit.point.x, -3.45, 3.45);
+      const tz = THREE.MathUtils.clamp(hit.point.z, -2.35, 2.5);
+      this.interiorTarget = { wx: tx, wz: tz, onArrive: null, stuckTimer: 0 };
+      this.sceneWorld.setWalkMarker(tx, tz, true);
+    }
+  }
+
+  triggerMB1AtCursor(camera) {
+    if (this.inInterior) {
+      this.performContextAction();
+      return;
+    }
+    this.handleTapOrClick(this.mouseNdc.x, this.mouseNdc.y, camera);
+  }
+
+  triggerWorldButtonClick(camera) {
+    if (this.inInterior) {
+      this.performContextAction();
+      return;
+    }
+
+    // If using the gamepad virtual cursor, click directly at the cursor position
+    if (this.gamepadCursorActive) {
+      this.triggerMB1AtCursor(camera);
+      return;
+    }
+
+    // Keep targeting the last clicked item/tile as long as it is still actionable
+    let target = null;
+    if (this.lastClickedTile) {
+      const lastTile = this.world.getTile(this.lastClickedTile.gx, this.lastClickedTile.gz);
+      if (this._isTileActionable(lastTile)) {
+        target = this.lastClickedTile;
+      } else {
+        this.lastClickedTile = null;
+        this.sceneWorld.setFocusTile(0, 0, false);
+      }
+    }
+
+    // If no retained focus target, pick the best nearby actionable target and lock focus onto it
+    if (!target) {
+      target = this._findBestButtonTarget();
+      if (!target) {
+        this.performPrimaryAction(false);
+        return;
+      }
+      this.lastClickedTile = { gx: target.gx, gz: target.gz };
+      this.sceneWorld.setFocusTile(target.gx, target.gz, true);
+    }
+
+    // Project the target tile to screen NDC and run the exact same click path
+    // as clicking/tapping that object directly on the canvas (A* walk + interact).
+    const wp = this.sceneWorld.gridToWorld(target.gx, target.gz);
+    const ndc = new THREE.Vector3(wp.x, 0, wp.z).project(camera);
+    const prevNdcX = this.mouseNdc.x;
+    const prevNdcY = this.mouseNdc.y;
+
+    this.handleTapOrClick(ndc.x, ndc.y, camera, true);
+
+    // Restore cursor coords so it doesn't snap away unexpectedly
+    this.mouseNdc.set(prevNdcX, prevNdcY);
+  }
+
+  _findBestButtonTarget() {
+    const pg = this.getGridPos();
+
+    // 1. Tile directly in front of the player if actionable
+    const front = this._getTargetCoords(false);
+    const frontTile = this.world.getTile(front.gx, front.gz);
+    if (this._isTileActionable(frontTile)) {
+      return front;
+    }
+
+    // 2. Otherwise find the nearest actionable object within 4 tiles (same feel as tapping it)
+    let best = null;
+    let bestDist = Infinity;
+    const radius = 4;
+
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        if (dx === 0 && dz === 0) continue;
+        const tx = pg.gx + dx;
+        const tz = pg.gz + dz;
+        const tile = this.world.getTile(tx, tz);
+        if (!this._isTileActionable(tile)) continue;
+
+        const d = Math.hypot(dx, dz);
+        if (d < bestDist) {
+          bestDist = d;
+          best = { gx: tx, gz: tz };
+        }
+      }
+    }
+
+    return best;
+  }
+
   resetToSpawn() {
     const spawn = this.sceneWorld.gridToWorld(this.world.spawnPos.gx, this.world.spawnPos.gz);
+    this.inInterior = false;
+    this.sceneWorld.setInteriorMode(false);
     this.wx = spawn.x;
     this.wz = spawn.z;
+    this.outdoorReturn = { wx: spawn.x, wz: spawn.z };
+    this.interiorTarget = null;
+    this.p2.wx = spawn.x + 1.0;
+    this.p2.wz = spawn.z;
     this.carryingStone = false;
+    this.path = [];
     this.moveTarget = null;
+    this.lastClickedTile = null;
+    this.sceneWorld.setFocusTile(0, 0, false);
     this.actionLock = 0;
     this.animName = 'idle';
     this.sceneWorld.setWalkMarker(0, 0, false);
@@ -91,7 +339,11 @@ export class PlayerController {
     }
   }
 
-  handleTapOrClick(ndcX, ndcY, camera) {
+  handleTapOrClick(ndcX, ndcY, camera, isButtonPress = false) {
+    if (this.inInterior) {
+      this._handleInteriorClick(ndcX, ndcY, camera);
+      return;
+    }
     if (this.actionLock > 0 || !this.sceneWorld.groundMesh) return;
     this.mouseNdc.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.mouseNdc, camera);
@@ -107,24 +359,54 @@ export class PlayerController {
     const dist = Math.hypot(pt.x - this.wx, pt.z - this.wz);
     const actionable = this._isTileActionable(tile);
 
+    // Retain focus on the last item/tile directly clicked on the canvas
+    if (!isButtonPress && actionable) {
+      this.lastClickedTile = { gx: g.gx, gz: g.gz };
+      this.sceneWorld.setFocusTile(g.gx, g.gz, true);
+    }
+
     // Within reach and actionable -> execute immediately
     if (dist <= 2.25 && actionable) {
+      this.path = [];
       this.moveTarget = null;
       this.sceneWorld.setWalkMarker(0, 0, false);
       this.performPrimaryAction(true);
       return;
     }
 
-    // Otherwise walk to clicked/tapped location (and act on arrival if actionable)
-    this.moveTarget = {
-      wx: pt.x,
-      wz: pt.z,
-      gx: g.gx,
-      gz: g.gz,
-      interactOnArrive: actionable,
-      stuckTimer: 0,
-    };
-    this.sceneWorld.setWalkMarker(pt.x, pt.z, true);
+    // Run A* pathfinding
+    const pg = this.getGridPos();
+    const path = this.world.findPathAStar(pg.gx, pg.gz, g.gx, g.gz, actionable);
+
+    if (path && path.length > 0) {
+      this.path = path;
+      this.moveTarget = {
+        wx: pt.x,
+        wz: pt.z,
+        gx: g.gx,
+        gz: g.gz,
+        interactOnArrive: actionable,
+        stuckTimer: 0,
+      };
+      this.sceneWorld.setWalkMarker(pt.x, pt.z, true);
+    } else if (path && path.length === 0 && actionable) {
+      this.path = [];
+      this.moveTarget = null;
+      this.performPrimaryAction(true);
+    } else {
+      // Unreachable by A* -> warn, but still attempt to walk in that direction
+      this.path = [];
+      this.ui.toast('Cannot be routed', 'warn');
+      this.moveTarget = {
+        wx: pt.x,
+        wz: pt.z,
+        gx: g.gx,
+        gz: g.gz,
+        interactOnArrive: actionable,
+        stuckTimer: 0,
+      };
+      this.sceneWorld.setWalkMarker(pt.x, pt.z, true);
+    }
   }
 
   _isTileActionable(tile) {
@@ -185,14 +467,64 @@ export class PlayerController {
 
   update(dt, elapsed, camera, modalsOpen) {
     if (this.gamepadActionCooldown > 0) this.gamepadActionCooldown -= dt;
+    if (this.botActionCooldown > 0) this.botActionCooldown -= dt;
 
     if (modalsOpen) {
       this.animTime += dt;
       this.sceneWorld.updatePlayerVisual(this.wx, this.wz, this.dir, 'idle', this.animTime);
+      this.sceneWorld.updatePlayer2Visual(false);
+      return;
+    }
+
+    // Gamepad 0: Left stick moves cursor, A/B triggers MB1 click at cursor
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const pad = pads && pads[0];
+    if (pad) {
+      const lx = Math.abs(pad.axes[0]) > 0.16 ? pad.axes[0] : 0;
+      const ly = Math.abs(pad.axes[1]) > 0.16 ? pad.axes[1] : 0;
+      if (lx || ly) {
+        this.mouseNdc.x = THREE.MathUtils.clamp(this.mouseNdc.x + lx * dt * 1.45, -1, 1);
+        this.mouseNdc.y = THREE.MathUtils.clamp(this.mouseNdc.y - ly * dt * 1.45, -1, 1);
+        this.gamepadCursorActive = true;
+      }
+      if (this.gamepadCursorEl && this.gamepadCursorActive) {
+        this.gamepadCursorEl.classList.remove('hidden');
+        this.gamepadCursorEl.style.left = `${((this.mouseNdc.x + 1) * 0.5) * window.innerWidth}px`;
+        this.gamepadCursorEl.style.top = `${((1 - this.mouseNdc.y) * 0.5) * window.innerHeight}px`;
+      }
+      if ((pad.buttons[0]?.pressed || pad.buttons[1]?.pressed) && this.gamepadActionCooldown <= 0) {
+        this.gamepadActionCooldown = 0.25;
+        this.triggerMB1AtCursor(camera);
+      }
+    }
+
+    // Handle Cozy Cabin Interior separately
+    if (this.inInterior) {
+      this._updateInterior(dt);
+      this.sceneWorld.updatePlayer2Visual(false);
       return;
     }
 
     this._updateHover(camera);
+
+    if (this.lastClickedTile) {
+      const ft = this.world.getTile(this.lastClickedTile.gx, this.lastClickedTile.gz);
+      const hasObject = ft && (
+        ft.tree || ft.rock || ft.crop || ft.prop || ft.decor ||
+        ft.isPond || ft.isCabin || ft.isShippingBin
+      );
+      if (!ft || (!hasObject && !this._isTileActionable(ft))) {
+        this.lastClickedTile = null;
+        this.sceneWorld.setFocusTile(0, 0, false);
+      }
+    }
+
+    // Update Co-op Player 2 (Arrows or Gamepad 1)
+    if (this.options.coopMode) {
+      this._updatePlayer2(dt, pads && pads[1]);
+    } else {
+      this.sceneWorld.updatePlayer2Visual(false);
+    }
 
     if (this.actionLock > 0) {
       this.actionLock = Math.max(0, this.actionLock - dt);
@@ -201,43 +533,55 @@ export class PlayerController {
       return;
     }
 
+    // Automated 6x6 Bot Mode
+    if (this.options.botMode && this.botOrigin && this.botActionCooldown <= 0) {
+      this._updateBotMode();
+    }
+
+    const useArrowsForP1 = !this.options.coopMode;
     let screenX = 0;
     let screenY = 0;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) screenX -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) screenX += 1;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) screenY -= 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) screenY += 1;
+    if (this.keys.has('KeyA') || (useArrowsForP1 && this.keys.has('ArrowLeft'))) screenX -= 1;
+    if (this.keys.has('KeyD') || (useArrowsForP1 && this.keys.has('ArrowRight'))) screenX += 1;
+    if (this.keys.has('KeyW') || (useArrowsForP1 && this.keys.has('ArrowUp'))) screenY -= 1;
+    if (this.keys.has('KeyS') || (useArrowsForP1 && this.keys.has('ArrowDown'))) screenY += 1;
 
     let running = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.mobileRun;
-
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    const pad = pads && pads[0];
-    if (pad) {
-      const ax = Math.abs(pad.axes[0]) > 0.2 ? pad.axes[0] : 0;
-      const ay = Math.abs(pad.axes[1]) > 0.2 ? pad.axes[1] : 0;
-      if (ax || ay) {
-        screenX += ax;
-        screenY += ay;
-      }
-      if (pad.buttons[2]?.pressed) running = true;
-      if (pad.buttons[0]?.pressed && this.gamepadActionCooldown <= 0) {
-        this.gamepadActionCooldown = 0.26;
-        this.performPrimaryAction(false);
-      }
-      if (pad.buttons[1]?.pressed && this.gamepadActionCooldown <= 0) {
-        this.gamepadActionCooldown = 0.26;
-        this.performContextAction();
-      }
-    }
+    if (pad && pad.buttons[2]?.pressed) running = true;
 
     let moveX = screenX + screenY;
     let moveZ = -screenX + screenY;
     let len = Math.hypot(moveX, moveZ);
 
     if (len > 0.01) {
-      // Manual keyboard/gamepad cancels click-to-walk
+      // Manual keyboard movement cancels A* route & walk marker
+      this.path = [];
       this.moveTarget = null;
       this.sceneWorld.setWalkMarker(0, 0, false);
+    } else if (this.path.length > 0) {
+      const nextNode = this.path[0];
+      const wp = this.sceneWorld.gridToWorld(nextNode.gx, nextNode.gz);
+      const dx = wp.x - this.wx;
+      const dz = wp.z - this.wz;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist <= 0.16) {
+        this.path.shift();
+        if (this.path.length === 0 && this.moveTarget?.interactOnArrive) {
+          const t = this.moveTarget;
+          this.moveTarget = null;
+          this.sceneWorld.setWalkMarker(0, 0, false);
+          this.hoveredTile = { gx: t.gx, gz: t.gz };
+          this.performPrimaryAction(true);
+          return;
+        }
+      } else {
+        moveX = dx;
+        moveZ = dz;
+        len = dist;
+        screenX = dx - dz;
+        screenY = dx + dz;
+      }
     } else if (this.moveTarget) {
       const dx = this.moveTarget.wx - this.wx;
       const dz = this.moveTarget.wz - this.wz;
@@ -277,15 +621,18 @@ export class PlayerController {
       if (this._canStandAt(nextX, this.wz)) this.wx = nextX;
       if (this._canStandAt(this.wx, nextZ)) this.wz = nextZ;
 
-      if (this.moveTarget) {
+      if (this.moveTarget || this.path.length > 0) {
         const moved = Math.hypot(this.wx - prevX, this.wz - prevZ);
         if (moved < 0.002) {
-          this.moveTarget.stuckTimer += dt;
-          if (this.moveTarget.stuckTimer > 0.3) {
-            this.moveTarget = null;
-            this.sceneWorld.setWalkMarker(0, 0, false);
+          if (this.moveTarget) {
+            this.moveTarget.stuckTimer = (this.moveTarget.stuckTimer || 0) + dt;
+            if (this.moveTarget.stuckTimer > 0.35) {
+              this.path = [];
+              this.moveTarget = null;
+              this.sceneWorld.setWalkMarker(0, 0, false);
+            }
           }
-        } else {
+        } else if (this.moveTarget) {
           this.moveTarget.stuckTimer = 0;
         }
       }
@@ -316,6 +663,213 @@ export class PlayerController {
 
     this._collectNearbyDrops();
     this._updateContextPrompt();
+  }
+
+  _updateInterior(dt) {
+    let sx = 0;
+    let sy = 0;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) sx -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) sx += 1;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) sy -= 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) sy += 1;
+
+    let mx = sx + sy;
+    let mz = -sx + sy;
+    let len = Math.hypot(mx, mz);
+
+    if (len > 0.01) {
+      // Manual keyboard movement cancels click-to-walk target
+      this.interiorTarget = null;
+      this.sceneWorld.setWalkMarker(0, 0, false);
+    } else if (this.interiorTarget) {
+      const dx = this.interiorTarget.wx - this.wx;
+      const dz = this.interiorTarget.wz - this.wz;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist <= 0.16) {
+        const arriveAction = this.interiorTarget.onArrive;
+        this.interiorTarget = null;
+        this.sceneWorld.setWalkMarker(0, 0, false);
+        if (arriveAction === 'bed') {
+          this._interactBed();
+          return;
+        }
+        if (arriveAction === 'desk') {
+          this.ui.openShop('buy');
+          return;
+        }
+      } else {
+        mx = dx;
+        mz = dz;
+        len = dist;
+        sx = dx - dz;
+        sy = dx + dz;
+      }
+    }
+
+    if (len > 0.01) {
+      mx /= len;
+      mz /= len;
+      const spd = 3.2 * dt;
+      const prevX = this.wx;
+      const prevZ = this.wz;
+      const nx = this.wx + mx * spd;
+      const nz = this.wz + mz * spd;
+
+      if (this._canStandInterior(nx, this.wz)) this.wx = nx;
+      if (this._canStandInterior(this.wx, nz)) this.wz = nz;
+
+      if (this.interiorTarget) {
+        const moved = Math.hypot(this.wx - prevX, this.wz - prevZ);
+        if (moved < 0.002) {
+          this.interiorTarget.stuckTimer += dt;
+          if (this.interiorTarget.stuckTimer > 0.25) {
+            this.interiorTarget = null;
+            this.sceneWorld.setWalkMarker(0, 0, false);
+          }
+        } else {
+          this.interiorTarget.stuckTimer = 0;
+        }
+      }
+
+      if (Math.abs(sx) >= Math.abs(sy)) this.dir = sx > 0 ? 3 : 1;
+      else this.dir = sy > 0 ? 0 : 2;
+      this.animName = 'walk';
+    } else {
+      this.animName = 'idle';
+    }
+
+    this.animTime += dt;
+    this.sceneWorld.updatePlayerVisual(this.wx, this.wz, this.dir, this.animName, this.animTime);
+
+    // Interior interaction prompt
+    const nearBed = Math.hypot(this.wx + 2.2, this.wz + 0.9) < 1.55;
+    const nearDesk = Math.hypot(this.wx - 2.3, this.wz + 1.0) < 1.45;
+    const nearDoor = Math.hypot(this.wx, this.wz - 2.2) < 1.05;
+
+    if (nearBed) this.ui.setContextPrompt('[E] or Click Bed: Save & Sleep');
+    else if (nearDesk) this.ui.setContextPrompt('[E] or Click Desk: Merchant Ledger (Shop & Upgrades)');
+    else if (nearDoor) this.ui.setContextPrompt('[E] or Click Mat/Outside: Exit Cabin');
+    else this.ui.setContextPrompt('Inside Cozy Cabin — Click floor to move • Click outside to exit');
+  }
+
+  _updatePlayer2(dt, pad2) {
+    let sx = 0;
+    let sy = 0;
+    if (this.keys.has('ArrowLeft')) sx -= 1;
+    if (this.keys.has('ArrowRight')) sx += 1;
+    if (this.keys.has('ArrowUp')) sy -= 1;
+    if (this.keys.has('ArrowDown')) sy += 1;
+    if (pad2) {
+      if (Math.abs(pad2.axes[0]) > 0.2) sx += pad2.axes[0];
+      if (Math.abs(pad2.axes[1]) > 0.2) sy += pad2.axes[1];
+    }
+
+    let mx = sx + sy;
+    let mz = -sx + sy;
+    const len = Math.hypot(mx, mz);
+    if (len > 0.01) {
+      mx /= len;
+      mz /= len;
+      const spd = 3.5 * dt;
+      const nx = this.p2.wx + mx * spd;
+      const nz = this.p2.wz + mz * spd;
+      if (this._canStandAt(nx, this.p2.wz)) this.p2.wx = nx;
+      if (this._canStandAt(this.p2.wx, nz)) this.p2.wz = nz;
+      if (Math.abs(sx) >= Math.abs(sy)) this.p2.dir = sx > 0 ? 3 : 1;
+      else this.p2.dir = sy > 0 ? 0 : 2;
+      this.p2.animName = 'walk';
+    } else {
+      this.p2.animName = 'idle';
+    }
+
+    this.p2.animTime += dt;
+    this.sceneWorld.updatePlayer2Visual(true, this.p2.wx, this.p2.wz, this.p2.dir, this.p2.animName, this.p2.animTime);
+  }
+
+  _selectTool(toolId) {
+    const idx = this.systems.slots.findIndex((s) => s && s.itemId === toolId);
+    if (idx >= 0) {
+      this.systems.selectedQuickIdx = idx;
+      if (idx < 9) this.ui.refreshQuickbar();
+    }
+  }
+
+  _updateBotMode() {
+    if (this.path.length > 0 || this.moveTarget) return;
+
+    const { gx: ox, gz: oz } = this.botOrigin;
+    const pg = this.getGridPos();
+    let bestTask = null;
+    let bestDist = Infinity;
+
+    for (let dz = 0; dz < 6; dz++) {
+      for (let dx = 0; dx < 6; dx++) {
+        const tx = ox + dx;
+        const tz = oz + dz;
+        const tile = this.world.getTile(tx, tz);
+        if (!tile || tile.isPond || tile.isCabin || tile.isShippingBin) continue;
+
+        let tool = null;
+        if (tile.tree) {
+          tool = 'axe';
+        } else if (tile.rock) {
+          const reqTier = ROCK_TYPES[tile.rock.type].minTier;
+          if (this.systems.toolTiers.pickaxe >= reqTier || this.options.devFreeMoney) {
+            tool = 'pickaxe';
+          }
+        } else if (tile.prop) {
+          tool = 'axe';
+        } else if (
+          !tile.crop &&
+          !tile.decor &&
+          (tile.state === TILE_STATE.UNTOUCHED || tile.state === TILE_STATE.CLEARED || tile.state === TILE_STATE.HARVESTED)
+        ) {
+          tool = 'hoe';
+        }
+
+        if (tool) {
+          const d = Math.hypot(tx - pg.gx, tz - pg.gz);
+          if (d < bestDist) {
+            bestDist = d;
+            bestTask = { gx: tx, gz: tz, tool };
+          }
+        }
+      }
+    }
+
+    if (!bestTask) {
+      this.options.botMode = false;
+      this.ui.options.botMode = false;
+      this.botOrigin = null;
+      this.ui.toast('Bot completed clearing & tilling the 6×6 farm!', 'good');
+      return;
+    }
+
+    this._selectTool(bestTask.tool);
+    const targetWorld = this.sceneWorld.gridToWorld(bestTask.gx, bestTask.gz);
+    const distWorld = Math.hypot(targetWorld.x - this.wx, targetWorld.z - this.wz);
+
+    if (distWorld <= 1.8) {
+      this.hoveredTile = { gx: bestTask.gx, gz: bestTask.gz };
+      this.performPrimaryAction(true);
+      this.botActionCooldown = 0.08;
+    } else {
+      const p = this.world.findPathAStar(pg.gx, pg.gz, bestTask.gx, bestTask.gz, true);
+      if (p && p.length > 0) {
+        this.path = p;
+      } else {
+        this.path = [];
+      }
+      this.moveTarget = {
+        wx: targetWorld.x,
+        wz: targetWorld.z,
+        gx: bestTask.gx,
+        gz: bestTask.gz,
+        interactOnArrive: true,
+        stuckTimer: 0,
+      };
+    }
   }
 
   _canStandAt(wx, wz) {
@@ -429,7 +983,7 @@ export class PlayerController {
       if (tile && tile.isPond) msg = 'Click or [E]: Throw stone into the Bottomless Pond';
       else msg = '[E]: Put carried stone in bag';
     } else if (this.world.isNearCabin(pg.gx, pg.gz)) {
-      msg = '[E]: Rest in Cozy Cabin (Sleep & Save)';
+      msg = '[E] or Click: Enter Cozy Cabin';
     } else if (this.world.isNearBin(pg.gx, pg.gz)) {
       msg = '[E]: Open Forest Merchant & Upgrades';
     } else if (tile?.crop && tile.crop.stage >= 4) {
@@ -448,6 +1002,17 @@ export class PlayerController {
 
   performContextAction() {
     if (this.actionLock > 0) return;
+
+    if (this.inInterior) {
+      const nearBed = Math.hypot(this.wx + 2.2, this.wz + 0.9) < 1.55;
+      const nearDesk = Math.hypot(this.wx - 2.3, this.wz + 1.0) < 1.45;
+      const nearDoor = Math.hypot(this.wx, this.wz - 2.2) < 1.05;
+      if (nearBed) this._interactBed();
+      else if (nearDesk) this.ui.openShop('buy');
+      else if (nearDoor) this.exitInterior();
+      return;
+    }
+
     const pg = this.getGridPos();
     const target = this._getTargetCoords(true);
     const tile = this.world.getTile(target.gx, target.gz);
@@ -472,7 +1037,7 @@ export class PlayerController {
     }
 
     if (this.world.isNearCabin(pg.gx, pg.gz)) {
-      this.ui.openSleepModal();
+      this.enterInterior();
       return;
     }
     if (this.world.isNearBin(pg.gx, pg.gz)) {
@@ -543,6 +1108,11 @@ export class PlayerController {
   performPrimaryAction(useMouse = true) {
     if (this.actionLock > 0) return;
 
+    if (this.inInterior) {
+      this.performContextAction();
+      return;
+    }
+
     const target = this._getTargetCoords(useMouse);
     const tile = this.world.getTile(target.gx, target.gz);
     if (!tile) return;
@@ -562,7 +1132,7 @@ export class PlayerController {
     }
 
     if (tile.isCabin) {
-      this.ui.openSleepModal();
+      this.enterInterior();
       return;
     }
     if (tile.isShippingBin) {
@@ -624,7 +1194,7 @@ export class PlayerController {
       if (tile.isPond) {
         this.systems.waterLevel = stats.waterCap;
         this.audio.play('water');
-        this.actionLock = 0.28;
+        this.actionLock = stats.actionLock;
         this.animName = 'water';
         this.ui.toast(`Refilled Watering Can (${stats.waterCap}/${stats.waterCap})`, 'good');
         this.ui.refreshHUD();
@@ -660,7 +1230,7 @@ export class PlayerController {
       if (wateredAny) {
         this.systems.consumeEnergy(stats.energyCost);
         this.audio.play('water');
-        this.actionLock = 0.28;
+        this.actionLock = stats.actionLock;
         this.animName = 'water';
         this.ui.refreshHUD();
       }
@@ -676,16 +1246,10 @@ export class PlayerController {
     if (toolId === 'axe') {
       if (tile.tree && !tile.tree.falling) {
         this.systems.consumeEnergy(stats.energyCost);
-        this.actionLock = 0.28;
+        this.actionLock = stats.actionLock;
         this.animName = 'chop';
 
-        const def = TREE_TYPES[tile.tree.type];
         if (tile.tree.isStump) {
-          if (tier < def.minStumpTier) {
-            this.audio.play('error');
-            this.ui.toast(`Requires ${TOOL_TIERS[def.minStumpTier].name} Axe to uproot this stump.`, 'warn');
-            return;
-          }
           tile.tree.stumpHp -= stats.power;
           tile.tree.hitFlash = 1;
           this.sceneWorld.markTreeActive(tile);
@@ -713,7 +1277,7 @@ export class PlayerController {
         this.ui.refreshHUD();
       } else if (tile.prop || tile.decor) {
         this.systems.consumeEnergy(1);
-        this.actionLock = 0.22;
+        this.actionLock = stats.actionLock;
         this.animName = 'chop';
         if (tile.decor) {
           this.world.spawnDrop(tile.decor.kind === 'lantern' ? 'decor_lantern' : 'decor_fence', 1, tile.gx, tile.gz);
@@ -738,7 +1302,7 @@ export class PlayerController {
           return;
         }
         this.systems.consumeEnergy(stats.energyCost);
-        this.actionLock = 0.3;
+        this.actionLock = stats.actionLock;
         this.animName = 'mine';
         this.audio.play('mine');
         tile.rock.hp -= stats.power;
@@ -790,7 +1354,7 @@ export class PlayerController {
       if (hoedAny) {
         this.systems.consumeEnergy(stats.energyCost);
         this.audio.play('hoe');
-        this.actionLock = 0.25;
+        this.actionLock = stats.actionLock;
         this.animName = 'dig';
         this.ui.refreshHUD();
       }

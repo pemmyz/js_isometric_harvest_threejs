@@ -23,7 +23,7 @@ let gameOptions = loadOptions();
 
 const container = document.getElementById('game-container');
 
-// 1. Three.js Renderer, Scene & Isometric Orthographic Camera
+// 1. Three.js Renderer, Scene & Isometric Orthographic Cameras
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -48,7 +48,16 @@ const camera = new THREE.OrthographicCamera(
   0.1,
   120
 );
+const camera2 = new THREE.OrthographicCamera(
+  -VIEW_SIZE * aspect,
+  VIEW_SIZE * aspect,
+  VIEW_SIZE,
+  -VIEW_SIZE,
+  0.1,
+  120
+);
 const CAM_OFFSET = new THREE.Vector3(22, 23, 22);
+const splitDivider = document.getElementById('splitscreen-divider');
 
 function updateCameraProjection() {
   const a = window.innerWidth / window.innerHeight;
@@ -57,6 +66,12 @@ function updateCameraProjection() {
   camera.top = VIEW_SIZE;
   camera.bottom = -VIEW_SIZE;
   camera.updateProjectionMatrix();
+
+  camera2.left = -VIEW_SIZE * a;
+  camera2.right = VIEW_SIZE * a;
+  camera2.top = VIEW_SIZE;
+  camera2.bottom = -VIEW_SIZE;
+  camera2.updateProjectionMatrix();
   applyRendererQuality();
 }
 window.addEventListener('resize', updateCameraProjection);
@@ -74,11 +89,15 @@ sceneWorld.init();
 const ui = new UIManager(systems, atlas, audio, gameOptions);
 const player = new PlayerController(worldState, sceneWorld, systems, audio, ui);
 
+systems.options = gameOptions;
+player.setOptions(gameOptions);
+
 ui.onOptionsChange = (newOpts) => {
   gameOptions = { ...newOpts };
   localStorage.setItem(OPTIONS_KEY, JSON.stringify(gameOptions));
   applyRendererQuality();
   sceneWorld.applyOptions(gameOptions);
+  player.setOptions(gameOptions);
 };
 
 ui.onMobileUse = () => {
@@ -100,8 +119,30 @@ ui.onMobileRunToggle = () => {
   return player.mobileRun;
 };
 
+const mb1Btn = document.getElementById('btn-mob-mb1');
+
+['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend'].forEach((evt) => {
+  mb1Btn.addEventListener(evt, (e) => {
+    e.stopPropagation();
+  });
+});
+
+mb1Btn.addEventListener('click', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  audio.unlock();
+  if (!gameStarted || ui.isAnyModalOpen()) return;
+
+  player.triggerWorldButtonClick(camera);
+});
+
+document.addEventListener('fullscreenchange', () => {
+  document.body.classList.toggle('is-fullscreen', !!document.fullscreenElement);
+});
+
 let gameStarted = false;
 const camTarget = new THREE.Vector3(player.wx, 0, player.wz);
+const camTarget2 = new THREE.Vector3(player.p2.wx, 0, player.p2.wz);
 
 // 3. Sleep, Season Transition & Save Hooks
 function handleSleep(fainted = false) {
@@ -137,6 +178,7 @@ ui.onSelectNewSlot = (slotIdx) => {
   player.resetToSpawn();
   sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id);
   camTarget.set(player.wx, 0, player.wz);
+  camTarget2.set(player.p2.wx, 0, player.p2.wz);
   gameStarted = true;
   ui.showHUD();
   worldState.saveToStorage(systems.exportState(), slotIdx);
@@ -151,6 +193,7 @@ ui.onSelectLoadSlot = (slotIdx) => {
     player.resetToSpawn();
     sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id);
     camTarget.set(player.wx, 0, player.wz);
+    camTarget2.set(player.p2.wx, 0, player.p2.wz);
     gameStarted = true;
     ui.showHUD();
     ui.toast(`Slot ${slotIdx + 1}: Loaded ${systems.getCurrentSeason().name} Day ${systems.day}.`, 'good');
@@ -186,6 +229,12 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyO') {
     ui.toggleOptions();
+    return;
+  }
+  if (e.code === 'KeyG') {
+    gameOptions.botMode = !gameOptions.botMode;
+    ui.options.botMode = gameOptions.botMode;
+    player.setOptions(gameOptions);
     return;
   }
   if (e.code === 'KeyM') {
@@ -233,6 +282,10 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   const rect = renderer.domElement.getBoundingClientRect();
   player.mouseNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
   player.mouseNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  if (player.gamepadCursorActive) {
+    player.gamepadCursorActive = false;
+    player.gamepadCursorEl?.classList.add('hidden');
+  }
 });
 
 let pointerDownPos = null;
@@ -308,15 +361,72 @@ renderer.setAnimationLoop(() => {
     }
   }
 
-  // Smooth isometric camera follow
-  camTarget.x = THREE.MathUtils.lerp(camTarget.x, player.wx, 1 - Math.exp(-8 * dt));
-  camTarget.z = THREE.MathUtils.lerp(camTarget.z, player.wz, 1 - Math.exp(-8 * dt));
-  camera.position.copy(camTarget).add(CAM_OFFSET);
-  camera.lookAt(camTarget);
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const coopActive = gameStarted && gameOptions.coopMode && !player.inInterior;
+  const playersDist = coopActive
+    ? Math.hypot(player.wx - player.p2.wx, player.wz - player.p2.wz)
+    : 0;
+  const useSplit = coopActive && playersDist > 8.5;
 
-  // Update lighting, particles, pond ripples, trees & crops
-  sceneWorld.updateLighting(systems.minutesOfDay, systems.getCurrentSeason().id);
-  sceneWorld.update(dt, elapsed, player.wx, player.wz);
+  if (useSplit) {
+    splitDivider.classList.remove('hidden');
+    const halfW = Math.floor(w / 2);
+    const halfAspect = halfW / h;
 
-  renderer.render(scene, camera);
+    camera.left = -VIEW_SIZE * halfAspect;
+    camera.right = VIEW_SIZE * halfAspect;
+    camera.updateProjectionMatrix();
+
+    camera2.left = -VIEW_SIZE * halfAspect;
+    camera2.right = VIEW_SIZE * halfAspect;
+    camera2.updateProjectionMatrix();
+
+    camTarget.x = THREE.MathUtils.lerp(camTarget.x, player.wx, 1 - Math.exp(-8 * dt));
+    camTarget.z = THREE.MathUtils.lerp(camTarget.z, player.wz, 1 - Math.exp(-8 * dt));
+    camera.position.copy(camTarget).add(CAM_OFFSET);
+    camera.lookAt(camTarget);
+
+    camTarget2.x = THREE.MathUtils.lerp(camTarget2.x, player.p2.wx, 1 - Math.exp(-8 * dt));
+    camTarget2.z = THREE.MathUtils.lerp(camTarget2.z, player.p2.wz, 1 - Math.exp(-8 * dt));
+    camera2.position.copy(camTarget2).add(CAM_OFFSET);
+    camera2.lookAt(camTarget2);
+
+    sceneWorld.updateLighting(systems.minutesOfDay, systems.getCurrentSeason().id);
+    sceneWorld.update(dt, elapsed, player.wx, player.wz);
+
+    renderer.setScissorTest(true);
+
+    // Left viewport: Player 1
+    renderer.setViewport(0, 0, halfW, h);
+    renderer.setScissor(0, 0, halfW, h);
+    renderer.render(scene, camera);
+
+    // Right viewport: Player 2
+    renderer.setViewport(halfW, 0, w - halfW, h);
+    renderer.setScissor(halfW, 0, w - halfW, h);
+    renderer.render(scene, camera2);
+
+    renderer.setScissorTest(false);
+  } else {
+    splitDivider.classList.add('hidden');
+    const fullAspect = w / h;
+    camera.left = -VIEW_SIZE * fullAspect;
+    camera.right = VIEW_SIZE * fullAspect;
+    camera.updateProjectionMatrix();
+
+    const targetX = coopActive ? (player.wx + player.p2.wx) * 0.5 : player.wx;
+    const targetZ = coopActive ? (player.wz + player.p2.wz) * 0.5 : player.wz;
+    camTarget.x = THREE.MathUtils.lerp(camTarget.x, targetX, 1 - Math.exp(-8 * dt));
+    camTarget.z = THREE.MathUtils.lerp(camTarget.z, targetZ, 1 - Math.exp(-8 * dt));
+    camera.position.copy(camTarget).add(CAM_OFFSET);
+    camera.lookAt(camTarget);
+
+    sceneWorld.updateLighting(systems.minutesOfDay, systems.getCurrentSeason().id);
+    sceneWorld.update(dt, elapsed, player.wx, player.wz);
+
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, w, h);
+    renderer.render(scene, camera);
+  }
 });
