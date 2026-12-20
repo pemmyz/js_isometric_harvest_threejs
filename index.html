@@ -67,6 +67,19 @@
     <!-- Context Action Prompt (Bottom Above Quickbar) -->
     <div id="context-prompt" class="context-prompt hidden"></div>
 
+    <!-- Gamepad Cursor (shown when moving left stick) -->
+    <div id="gamepad-cursor" class="gamepad-cursor hidden" aria-hidden="true"></div>
+
+    <!-- Splitscreen Co-op Divider -->
+    <div id="splitscreen-divider" class="splitscreen-divider hidden" aria-hidden="true"></div>
+
+    <!-- Bottom-Left Transparent Lightning MB1 Button (Mobile / Fullscreen) -->
+    <button id="btn-mob-mb1" class="mob-mb1-btn" title="Left Click / Action (MB1)" aria-label="Primary Click Action">
+      <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+        <path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z" fill="currentColor" />
+      </svg>
+    </button>
+
     <!-- Mobile / Touch Action Buttons -->
     <div id="mobile-controls" class="mobile-controls">
       <button id="btn-mob-run" class="mob-btn" title="Toggle Run">🏃<span>Run</span></button>
@@ -83,7 +96,7 @@
       </div>
       <div id="quickbar" class="quickbar"></div>
       <div class="controls-hint">
-        WASD/Arrows or Tap: Move • Shift: Run • Click/Space: Use • E: Interact/Carry/Eat • 1-9/Wheel: Select • I: Bag • B: Shop • O: Options • F: Fullscreen
+        WASD/Arrows or Click: Move (A*) • Shift: Run • MB1/Space: Use • E: Interact/Cabin • G: Bot • O: Options • F: Fullscreen
       </div>
     </div>
   </div>
