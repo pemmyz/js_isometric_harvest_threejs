@@ -157,7 +157,8 @@ body {
 
 .gold-badge,
 .xp-badge,
-.carry-badge {
+.carry-badge,
+.coop-hud-badge {
   background: var(--parchment-dark);
   border: 2px solid var(--wood-light);
   padding: 2px 7px;
@@ -169,6 +170,13 @@ body {
   background: #d7e3cb;
   border-color: var(--accent-green-dark);
   color: #1f4b1f;
+  font-size: 12px;
+}
+
+.coop-hud-badge {
+  background: #d8ecfa;
+  border-color: #2f6c9e;
+  color: #154266;
   font-size: 12px;
 }
 
@@ -346,7 +354,7 @@ body {
 }
 
 /* =========================
-   Buttons
+   Buttons & Inputs
    ========================= */
 .retro-btn {
   font-family: inherit;
@@ -406,8 +414,28 @@ body {
   background: #eb6159;
 }
 
+.retro-input {
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  background: #fff8e8;
+  border: 2px solid var(--wood-light);
+  border-radius: 3px;
+  padding: 5px 8px;
+  width: 100%;
+  min-width: 0;
+  user-select: text;
+}
+
+.retro-input:focus {
+  outline: none;
+  border-color: var(--wood-dark);
+  box-shadow: 0 0 0 2px var(--accent-gold);
+}
+
 /* =========================
-   Modals (Inventory / Shop / Sleep / Options / Confirm)
+   Modals (Inventory / Shop / Sleep / Co-op / Options / Confirm)
    ========================= */
 .modal {
   position: fixed;
@@ -1013,7 +1041,6 @@ body {
   color: rgba(255, 240, 160, 0.78);
 }
 
-/* Visible on mobile/touch or in fullscreen mode */
 body.is-fullscreen .mob-mb1-btn {
   display: flex;
 }
@@ -1197,5 +1224,174 @@ body.is-fullscreen .mob-mb1-btn {
   }
   .bot-setting-row {
     font-size: 11px;
+  }
+}
+
+/* =========================
+   Online Co-op Lobby, QR, Pings & Chat
+   ========================= */
+.coop-lobby-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.coop-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.coop-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.inline-copy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.lobby-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--parchment-dark);
+  border: 2px solid var(--wood-light);
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ping-pill {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--wood-dark);
+  color: #f3e4c7;
+}
+
+.ping-pill.ping-good {
+  color: #7ee87e;
+}
+
+.ping-pill.ping-medium {
+  color: #ffd85a;
+}
+
+.ping-pill.ping-bad {
+  color: #ff8c85;
+}
+
+.coop-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.coop-join-wrap {
+  flex: 1;
+  min-width: 210px;
+}
+
+.coop-room-status {
+  padding: 7px 10px;
+  background: var(--parchment-dark);
+  border: 2px solid var(--wood-light);
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.qr-panel {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  background: var(--parchment-dark);
+  border: 2px solid var(--wood-light);
+  border-radius: 4px;
+}
+
+#coop-qr-canvas {
+  background: #ffffff;
+  border: 2px solid var(--wood-dark);
+  border-radius: 3px;
+  padding: 4px;
+  flex-shrink: 0;
+}
+
+.qr-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.qr-warning {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  color: #8f2d14;
+}
+
+.coop-chat-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.coop-chat-log {
+  height: 110px;
+  overflow-y: auto;
+  background: #fff8e8;
+  border: 2px solid var(--wood-light);
+  border-radius: 4px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.coop-chat-entry {
+  padding: 4px 6px;
+  border-radius: 3px;
+  background: var(--parchment-dark);
+  border-left: 3px solid var(--accent-green-dark);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.coop-chat-entry.is-peer {
+  border-left-color: #2f6c9e;
+  background: #dcebf7;
+}
+
+.coop-chat-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  margin-bottom: 2px;
+}
+
+.coop-chat-status.is-delivered {
+  color: var(--accent-green-dark);
+}
+
+@media (max-width: 600px) {
+  .qr-panel {
+    flex-direction: column;
+    text-align: center;
   }
 }

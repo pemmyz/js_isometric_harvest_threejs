@@ -293,7 +293,6 @@ export class WorldState {
 
     if (!this.isWalkable(targetGx, targetGz)) {
       if (!allowAdjacentGoal) return null;
-      // Pick closest walkable neighbor around the clicked obstacle
       let best = null;
       let bestDist = Infinity;
       for (let dz = -1; dz <= 1; dz++) {
@@ -373,7 +372,6 @@ export class WorldState {
         const nz = cz + dz;
         if (!this.isWalkable(nx, nz)) continue;
 
-        // Avoid squeezing diagonally between two blocked tiles
         if (dx !== 0 && dz !== 0) {
           if (!this.isWalkable(cx + dx, cz) || !this.isWalkable(cx, cz + dz)) continue;
         }
@@ -467,6 +465,112 @@ export class WorldState {
     return grownCount;
   }
 
+  /* ========================================================================
+     PeerJS P2P Co-op Snapshot & Incremental Tile Sync
+     ======================================================================== */
+
+  _packTile(t) {
+    const entry = [t.state];
+    if (t.isPond) entry.push('P');
+    else if (t.isPondBank) entry.push('B');
+    else if (t.isCabin) entry.push('C');
+    else if (t.isShippingBin) entry.push('S');
+    else entry.push(0);
+
+    entry.push(t.tree ? {
+      t: t.tree.type,
+      h: t.tree.hp,
+      s: t.tree.isStump ? 1 : 0,
+      sh: t.tree.stumpHp,
+      tt: t.tree.targetType || null,
+      sd: t.tree.saplingDays || 0,
+    } : 0);
+
+    entry.push(t.rock ? { t: t.rock.type, h: t.rock.hp } : 0);
+    entry.push(t.crop ? { ...t.crop } : 0);
+    entry.push(t.prop ? { ...t.prop } : 0);
+    entry.push(t.decor ? { ...t.decor } : 0);
+    return entry;
+  }
+
+  _unpackTile(entry, gx, gz) {
+    const flag = entry[1];
+    const treeRaw = entry[2];
+    const rockRaw = entry[3];
+
+    return {
+      gx,
+      gz,
+      state: entry[0],
+      isPond: flag === 'P',
+      isPondBank: flag === 'B',
+      isCabin: flag === 'C',
+      isShippingBin: flag === 'S',
+      tree: treeRaw ? {
+        type: treeRaw.t,
+        hp: treeRaw.h,
+        maxHp: TREE_TYPES[treeRaw.t].hp,
+        isStump: !!treeRaw.s,
+        stumpHp: treeRaw.sh,
+        targetType: treeRaw.tt || undefined,
+        saplingDays: treeRaw.sd || 0,
+        hitFlash: 0,
+        falling: false,
+        fallAngle: 0,
+        fallDir: 1,
+      } : null,
+      rock: rockRaw ? {
+        type: rockRaw.t,
+        hp: rockRaw.h,
+        maxHp: ROCK_TYPES[rockRaw.t].hp,
+        hitFlash: 0,
+      } : null,
+      crop: entry[4] || null,
+      prop: entry[5] || null,
+      decor: entry[6] || null,
+    };
+  }
+
+  exportTile(tile) {
+    return {
+      gx: tile.gx,
+      gz: tile.gz,
+      data: this._packTile(tile),
+    };
+  }
+
+  applyTileSnapshot(packet) {
+    if (!packet || !this.inBounds(packet.gx, packet.gz) || !Array.isArray(packet.data)) {
+      return null;
+    }
+    const unpacked = this._unpackTile(packet.data, packet.gx, packet.gz);
+    this.tiles[this._idx(packet.gx, packet.gz)] = unpacked;
+    return unpacked;
+  }
+
+  exportWorldSnapshot(meta = {}) {
+    return {
+      version: 2,
+      tiles: this.tiles.map((t) => this._packTile(t)),
+      droppedItems: this.droppedItems.map((d) => ({ ...d })),
+      meta,
+    };
+  }
+
+  importWorldSnapshot(snapshot) {
+    if (!snapshot || !Array.isArray(snapshot.tiles) || snapshot.tiles.length !== this.size * this.size) {
+      return null;
+    }
+    this.tiles = snapshot.tiles.map((entry, idx) =>
+      this._unpackTile(entry, idx % this.size, Math.floor(idx / this.size))
+    );
+    this.droppedItems = Array.isArray(snapshot.droppedItems)
+      ? snapshot.droppedItems.map((d) => ({ ...d }))
+      : [];
+    this.nextUid = this.droppedItems.reduce((m, d) => Math.max(m, d.uid + 1), 1);
+    return snapshot.meta || null;
+  }
+
   static slotKey(slotIdx) {
     return `forest_furrows_slot_${slotIdx}_v1`;
   }
@@ -476,7 +580,6 @@ export class WorldState {
   }
 
   static getSlotSummary(slotIdx) {
-    // Migrate legacy single save into Slot 0 if present
     if (slotIdx === 0 && !localStorage.getItem(WorldState.slotKey(0))) {
       const legacy = localStorage.getItem(LEGACY_SAVE_KEY);
       if (legacy) {
@@ -534,33 +637,9 @@ export class WorldState {
 
   saveToStorage(gameState, slotIdx = this.activeSlot) {
     this.activeSlot = slotIdx;
-    const compactTiles = this.tiles.map((t) => {
-      const entry = [t.state];
-      if (t.isPond) entry.push('P');
-      else if (t.isPondBank) entry.push('B');
-      else if (t.isCabin) entry.push('C');
-      else if (t.isShippingBin) entry.push('S');
-      else entry.push(0);
-
-      entry.push(t.tree ? {
-        t: t.tree.type,
-        h: t.tree.hp,
-        s: t.tree.isStump ? 1 : 0,
-        sh: t.tree.stumpHp,
-        tt: t.tree.targetType || null,
-        sd: t.tree.saplingDays || 0,
-      } : 0);
-
-      entry.push(t.rock ? { t: t.rock.type, h: t.rock.hp } : 0);
-      entry.push(t.crop ? { ...t.crop } : 0);
-      entry.push(t.prop ? { ...t.prop } : 0);
-      entry.push(t.decor ? { ...t.decor } : 0);
-      return entry;
-    });
-
     const payload = {
       version: 2,
-      tiles: compactTiles,
+      tiles: this.tiles.map((t) => this._packTile(t)),
       droppedItems: this.droppedItems,
       gameState,
     };
@@ -588,45 +667,9 @@ export class WorldState {
         return null;
       }
 
-      this.tiles = data.tiles.map((entry, idx) => {
-        const gx = idx % this.size;
-        const gz = Math.floor(idx / this.size);
-        const flag = entry[1];
-        const treeRaw = entry[2];
-        const rockRaw = entry[3];
-
-        return {
-          gx,
-          gz,
-          state: entry[0],
-          isPond: flag === 'P',
-          isPondBank: flag === 'B',
-          isCabin: flag === 'C',
-          isShippingBin: flag === 'S',
-          tree: treeRaw ? {
-            type: treeRaw.t,
-            hp: treeRaw.h,
-            maxHp: TREE_TYPES[treeRaw.t].hp,
-            isStump: !!treeRaw.s,
-            stumpHp: treeRaw.sh,
-            targetType: treeRaw.tt || undefined,
-            saplingDays: treeRaw.sd || 0,
-            hitFlash: 0,
-            falling: false,
-            fallAngle: 0,
-            fallDir: 1,
-          } : null,
-          rock: rockRaw ? {
-            type: rockRaw.t,
-            hp: rockRaw.h,
-            maxHp: ROCK_TYPES[rockRaw.t].hp,
-            hitFlash: 0,
-          } : null,
-          crop: entry[4] || null,
-          prop: entry[5] || null,
-          decor: entry[6] || null,
-        };
-      });
+      this.tiles = data.tiles.map((entry, idx) =>
+        this._unpackTile(entry, idx % this.size, Math.floor(idx / this.size))
+      );
 
       this.droppedItems = data.droppedItems || [];
       this.nextUid = this.droppedItems.reduce((m, d) => Math.max(m, d.uid + 1), 1);

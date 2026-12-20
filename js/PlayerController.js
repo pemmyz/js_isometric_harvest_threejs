@@ -50,7 +50,9 @@ export class PlayerController {
     this.botStatus = 'Off';
     this.botSkipTiles = new Map();
 
-    // Co-op Player 2 state
+    // Co-op Player 2 state (used by both local splitscreen and PeerJS online co-op)
+    this.onlineMode = false;
+    this.onLocalWorldEvent = null;
     this.p2 = {
       wx: spawn.x + 1.0,
       wz: spawn.z,
@@ -58,6 +60,14 @@ export class PlayerController {
       animName: 'idle',
       animTime: 0,
       actionLock: 0,
+    };
+    this.remoteP2 = {
+      active: false,
+      wx: spawn.x + 1.0,
+      wz: spawn.z,
+      dir: 0,
+      animName: 'idle',
+      inInterior: false,
     };
 
     // Input state
@@ -79,7 +89,46 @@ export class PlayerController {
       }
       this.sceneWorld.syncDrops();
       this.systems.addXp(def.xp);
+      this._emitTileUpdate(tile);
+      this._emitDropsSync();
     };
+  }
+
+  setOnlineMode(enabled) {
+    this.onlineMode = Boolean(enabled);
+    if (!this.onlineMode) {
+      this.remoteP2.active = false;
+    }
+  }
+
+  applyRemotePlayerState(msg) {
+    if (!msg) return;
+    if (!this.remoteP2.active) {
+      this.p2.wx = msg.wx ?? this.p2.wx;
+      this.p2.wz = msg.wz ?? this.p2.wz;
+    }
+    this.remoteP2.active = true;
+    this.remoteP2.wx = msg.wx ?? this.remoteP2.wx;
+    this.remoteP2.wz = msg.wz ?? this.remoteP2.wz;
+    this.remoteP2.dir = msg.dir ?? 0;
+    this.remoteP2.animName = msg.animName || 'idle';
+    this.remoteP2.inInterior = Boolean(msg.inInterior);
+  }
+
+  _emitTileUpdate(tile) {
+    if (!this.onlineMode || !this.onLocalWorldEvent || !tile) return;
+    this.onLocalWorldEvent({
+      kind: 'tile_update',
+      tile: this.world.exportTile(tile),
+    });
+  }
+
+  _emitDropsSync() {
+    if (!this.onlineMode || !this.onLocalWorldEvent) return;
+    this.onLocalWorldEvent({
+      kind: 'drops_sync',
+      droppedItems: this.world.droppedItems.map((d) => ({ ...d })),
+    });
   }
 
   setOptions(options) {
@@ -503,7 +552,11 @@ export class PlayerController {
     if (modalsOpen) {
       this.animTime += dt;
       this.sceneWorld.updatePlayerVisual(this.wx, this.wz, this.dir, 'idle', this.animTime);
-      this.sceneWorld.updatePlayer2Visual(false);
+      if (this.onlineMode) {
+        this._updateRemotePlayer2(dt);
+      } else {
+        this.sceneWorld.updatePlayer2Visual(false);
+      }
       return;
     }
 
@@ -551,8 +604,10 @@ export class PlayerController {
       }
     }
 
-    // Update Co-op Player 2 (Arrows or Gamepad 1)
-    if (this.options.coopMode) {
+    // Update Co-op Player 2 (Remote PeerJS peer OR local splitscreen)
+    if (this.onlineMode) {
+      this._updateRemotePlayer2(dt);
+    } else if (this.options.coopMode) {
       this._updatePlayer2(dt, pads && pads[1]);
     } else {
       this.sceneWorld.updatePlayer2Visual(false);
@@ -571,7 +626,7 @@ export class PlayerController {
       this._updateBotMode();
     }
 
-    const useArrowsForP1 = !this.options.coopMode;
+    const useArrowsForP1 = !this.options.coopMode || this.onlineMode;
     let screenX = 0;
     let screenY = 0;
     if (this.keys.has('KeyA') || (useArrowsForP1 && this.keys.has('ArrowLeft'))) screenX -= 1;
@@ -587,7 +642,6 @@ export class PlayerController {
     let len = Math.hypot(moveX, moveZ);
 
     if (len > 0.01) {
-      // Manual keyboard movement cancels A* route & walk marker
       this.path = [];
       this.moveTarget = null;
       this.sceneWorld.setWalkMarker(0, 0, false);
@@ -704,6 +758,30 @@ export class PlayerController {
     this._updateContextPrompt();
   }
 
+  _updateRemotePlayer2(dt) {
+    if (!this.remoteP2.active) {
+      this.sceneWorld.updatePlayer2Visual(false);
+      return;
+    }
+
+    const alpha = 1 - Math.exp(-12 * dt);
+    this.p2.wx = THREE.MathUtils.lerp(this.p2.wx, this.remoteP2.wx, alpha);
+    this.p2.wz = THREE.MathUtils.lerp(this.p2.wz, this.remoteP2.wz, alpha);
+    this.p2.dir = this.remoteP2.dir;
+    this.p2.animName = this.remoteP2.animName;
+    this.p2.animTime += dt;
+
+    const visible = !this.inInterior && !this.remoteP2.inInterior;
+    this.sceneWorld.updatePlayer2Visual(
+      visible,
+      this.p2.wx,
+      this.p2.wz,
+      this.p2.dir,
+      this.p2.animName,
+      this.p2.animTime
+    );
+  }
+
   _updateInterior(dt) {
     let sx = 0;
     let sy = 0;
@@ -717,7 +795,6 @@ export class PlayerController {
     let len = Math.hypot(mx, mz);
 
     if (len > 0.01) {
-      // Manual keyboard movement cancels click-to-walk target
       this.interiorTarget = null;
       this.sceneWorld.setWalkMarker(0, 0, false);
     } else if (this.interiorTarget) {
@@ -781,7 +858,6 @@ export class PlayerController {
     this.animTime += dt;
     this.sceneWorld.updatePlayerVisual(this.wx, this.wz, this.dir, this.animName, this.animTime);
 
-    // Interior interaction prompt
     const nearBed = Math.hypot(this.wx + 2.2, this.wz + 0.9) < 1.55;
     const nearDesk = Math.hypot(this.wx - 2.3, this.wz + 1.0) < 1.45;
     const nearDoor = Math.hypot(this.wx, this.wz - 2.2) < 1.05;
@@ -946,7 +1022,6 @@ export class PlayerController {
       const maxZ = Math.min(WORLD_SIZE - 1, oz + cfg.gridSize - 1);
       bestTask = this._scanBotArea(ox, oz, maxX, maxZ, pg, seedId, now);
 
-      // Keep working across the map until Bot Mode is explicitly turned off
       if (!bestTask && cfg.continuousMode) {
         bestTask = this._scanBotArea(0, 0, WORLD_SIZE - 1, WORLD_SIZE - 1, pg, seedId, now);
       }
@@ -954,14 +1029,12 @@ export class PlayerController {
       bestTask = this._scanBotArea(0, 0, WORLD_SIZE - 1, WORLD_SIZE - 1, pg, seedId, now);
     }
 
-    // Never auto-turn off Bot Mode — wait in idle until new work appears or user turns it off
     if (!bestTask) {
       this.botStatus = 'Waiting (no tasks)';
       this.botActionCooldown = 0.6;
       return;
     }
 
-    // If watering is needed and can is empty, refill at the pond first
     if (bestTask.tool === 'watering_can' && this.systems.waterLevel <= 0) {
       const pond = this._findNearestPondTile(pg);
       if (!pond) {
@@ -972,7 +1045,6 @@ export class PlayerController {
       bestTask = { gx: pond.gx, gz: pond.gz, action: 'tool', tool: 'watering_can', label: 'Refilling water' };
     }
 
-    // Pause cleanly if low on energy (without shutting Bot Mode off)
     if (bestTask.action === 'tool' && bestTask.tool !== seedId && !bestTask.label.includes('Refilling')) {
       const tier = this.systems.toolTiers[bestTask.tool] || 1;
       const cost = TOOL_TIERS[tier]?.energyCost || 3;
@@ -1005,7 +1077,6 @@ export class PlayerController {
       if (p && p.length > 0) {
         this.path = p;
       } else {
-        // Avoid looping forever on an unreachable obstacle
         this.botSkipTiles.set(`${bestTask.gx},${bestTask.gz}`, now + 10000);
         this.path = [];
         this.botActionCooldown = 0.15;
@@ -1062,6 +1133,7 @@ export class PlayerController {
     if (changed) {
       this.sceneWorld.syncDrops();
       this.ui.refreshQuickbar();
+      this._emitDropsSync();
     }
   }
 
@@ -1180,6 +1252,7 @@ export class PlayerController {
       if (this.systems.addItem('stone', 1) === 0) {
         this.world.spawnDrop('stone', 1, pg.gx, pg.gz);
         this.sceneWorld.syncDrops();
+        this._emitDropsSync();
       }
       this.audio.play('pickup');
       this.ui.refreshQuickbar();
@@ -1203,6 +1276,7 @@ export class PlayerController {
     if (tile?.rock && tile.rock.type === 'small') {
       tile.rock = null;
       this.sceneWorld.syncTileObject(tile);
+      this._emitTileUpdate(tile);
       this.carryingStone = true;
       this.ui.setCarrying(true);
       this.audio.play('pickup');
@@ -1310,6 +1384,7 @@ export class PlayerController {
       if (this.world.plantSapling(tile.gx, tile.gz, sel.treeType)) {
         this.systems.consumeItem(sel.id, 1);
         this.sceneWorld.syncTileObject(tile);
+        this._emitTileUpdate(tile);
         this.audio.play('plant');
         this.actionLock = 0.22;
         this.animName = 'plant';
@@ -1324,6 +1399,7 @@ export class PlayerController {
         tile.prop = null;
         this.systems.consumeItem(sel.id, 1);
         this.sceneWorld.syncTileObject(tile);
+        this._emitTileUpdate(tile);
         this.audio.play('plant');
         this.ui.refreshQuickbar();
       } else {
@@ -1373,6 +1449,7 @@ export class PlayerController {
           this.systems.waterLevel--;
           this.sceneWorld.paintTile(t);
           this.sceneWorld.spawnParticles(t.gx, t.gz, 0x5cc4ff, 6, 1.5, 0.25);
+          this._emitTileUpdate(t);
           wateredAny = true;
         }
       }
@@ -1412,6 +1489,10 @@ export class PlayerController {
             this.sceneWorld.syncTileObject(tile);
             this.sceneWorld.syncDrops();
             this.systems.addXp(5);
+            this._emitTileUpdate(tile);
+            this._emitDropsSync();
+          } else {
+            this._emitTileUpdate(tile);
           }
         } else {
           tile.tree.hp -= stats.power;
@@ -1422,6 +1503,8 @@ export class PlayerController {
           if (tile.tree.hp <= 0) {
             tile.tree.falling = true;
             this.audio.play('tree_fall');
+          } else {
+            this._emitTileUpdate(tile);
           }
         }
         this.ui.refreshHUD();
@@ -1429,6 +1512,7 @@ export class PlayerController {
         this.systems.consumeEnergy(1);
         this.actionLock = stats.actionLock;
         this.animName = 'chop';
+        const hadDecor = Boolean(tile.decor);
         if (tile.decor) {
           this.world.spawnDrop(tile.decor.kind === 'lantern' ? 'decor_lantern' : 'decor_fence', 1, tile.gx, tile.gz);
           tile.decor = null;
@@ -1437,6 +1521,8 @@ export class PlayerController {
         tile.prop = null;
         tile.state = TILE_STATE.CLEARED;
         this.sceneWorld.syncTileObject(tile);
+        this._emitTileUpdate(tile);
+        if (hadDecor) this._emitDropsSync();
         this.audio.play('chop');
         this.ui.refreshHUD();
       }
@@ -1476,6 +1562,10 @@ export class PlayerController {
           this.sceneWorld.syncTileObject(tile);
           this.sceneWorld.syncDrops();
           this.systems.addXp(def.xp);
+          this._emitTileUpdate(tile);
+          this._emitDropsSync();
+        } else {
+          this._emitTileUpdate(tile);
         }
         this.ui.refreshHUD();
       }
@@ -1498,6 +1588,7 @@ export class PlayerController {
           t.state = TILE_STATE.HOED;
           this.sceneWorld.syncTileObject(t);
           this.sceneWorld.spawnParticles(t.gx, t.gz, 0x6e4a29, 5, 1.8, 0.15);
+          this._emitTileUpdate(t);
           hoedAny = true;
         }
       }
@@ -1541,6 +1632,7 @@ export class PlayerController {
     tile.state = wasWatered ? TILE_STATE.WATERED : TILE_STATE.PLANTED;
     this.systems.consumeItem(seedItem.id, 1);
     this.sceneWorld.syncTileObject(tile);
+    this._emitTileUpdate(tile);
     this.audio.play('plant');
     this.actionLock = 0.22;
     this.animName = 'plant';
@@ -1554,9 +1646,11 @@ export class PlayerController {
     if (def.bonusChance && Math.random() < def.bonusChance) qty = 2;
 
     const added = this.systems.addItem(def.id, qty);
+    let droppedExtra = false;
     if (added < qty) {
       this.world.spawnDrop(def.id, qty - added, tile.gx, tile.gz);
       this.sceneWorld.syncDrops();
+      droppedExtra = true;
     }
 
     this.audio.play('harvest');
@@ -1576,6 +1670,8 @@ export class PlayerController {
     }
 
     this.sceneWorld.syncTileObject(tile);
+    this._emitTileUpdate(tile);
+    if (droppedExtra) this._emitDropsSync();
     this.ui.refreshAll();
   }
 }

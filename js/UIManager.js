@@ -1,3 +1,4 @@
+import { copyToClipboard } from './Clipboard.js';
 import {
   BACKPACK_PAGES,
   CROPS,
@@ -10,6 +11,7 @@ import {
   TOOL_TIERS,
   UPGRADE_RECIPES,
 } from './Config.js';
+import { drawQrCodeToCanvas } from './QrCode.js';
 import { SAVE_SLOTS_COUNT, WorldState } from './WorldState.js';
 
 export class UIManager {
@@ -30,8 +32,17 @@ export class UIManager {
     this.onMobileRunToggle = null;
     this.onSelectNewSlot = null;
     this.onSelectLoadSlot = null;
+
+    // Co-op P2P callbacks
+    this.onCoopCreate = null;
+    this.onCoopJoin = null;
+    this.onCoopDisconnect = null;
+    this.onCoopSaveName = null;
+    this.onCoopSendChat = null;
+
     this._confirmAction = null;
     this._lastPrompt = null;
+    this._chatEntries = new Map(); // msgId -> status span element
 
     this._bindEvents();
   }
@@ -39,6 +50,7 @@ export class UIManager {
   _bindEvents() {
     document.getElementById('btn-inventory').addEventListener('click', () => this.toggleInventory());
     document.getElementById('btn-shop').addEventListener('click', () => this.toggleShop());
+    document.getElementById('btn-coop')?.addEventListener('click', () => this.toggleCoopModal());
     document.getElementById('btn-options').addEventListener('click', () => this.toggleOptions());
 
     const fsBtn = document.getElementById('btn-fullscreen');
@@ -103,6 +115,75 @@ export class UIManager {
         tab.classList.add('active');
         this.renderShop();
       });
+    });
+
+    // Co-op P2P lobby controls
+    const nameInput = document.getElementById('coop-player-name');
+    const saveName = () => {
+      if (this.onCoopSaveName) this.onCoopSaveName(nameInput?.value || '');
+    };
+    document.getElementById('btn-coop-save-name')?.addEventListener('click', saveName);
+    nameInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveName();
+      }
+    });
+
+    document.getElementById('btn-coop-create')?.addEventListener('click', () => {
+      if (this.onCoopCreate) this.onCoopCreate();
+    });
+
+    const roomInput = document.getElementById('coop-room-input');
+    const joinRoom = () => {
+      if (this.onCoopJoin) this.onCoopJoin(roomInput?.value.trim() || '');
+    };
+    document.getElementById('btn-coop-join')?.addEventListener('click', joinRoom);
+    roomInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        joinRoom();
+      }
+    });
+
+    document.getElementById('btn-coop-disconnect')?.addEventListener('click', () => {
+      if (this.onCoopDisconnect) this.onCoopDisconnect();
+    });
+
+    document.getElementById('btn-coop-copy-link')?.addEventListener('click', async (e) => {
+      const linkInput = document.getElementById('coop-share-link');
+      const link = linkInput?.value?.trim();
+      if (!link) {
+        this.setCoopStatus('No room link available to copy yet.');
+        return;
+      }
+      const btn = e.currentTarget;
+      const copied = await copyToClipboard(link, linkInput);
+      if (copied) {
+        const orig = btn.textContent;
+        btn.textContent = 'Copied!';
+        this.setCoopStatus('Room link copied to clipboard!');
+        setTimeout(() => { btn.textContent = orig; }, 1600);
+      } else {
+        linkInput?.focus();
+        linkInput?.select();
+        this.setCoopStatus('Link selected — copy with Ctrl+C / long-press Copy.');
+      }
+    });
+
+    const chatInput = document.getElementById('coop-chat-input');
+    const sendChat = () => {
+      const text = chatInput?.value.trim();
+      if (!text || !this.onCoopSendChat) return;
+      this.onCoopSendChat(text);
+      chatInput.value = '';
+    };
+    document.getElementById('btn-coop-chat-send')?.addEventListener('click', sendChat);
+    chatInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        sendChat();
+      }
     });
   }
 
@@ -202,6 +283,7 @@ export class UIManager {
       !document.getElementById('inventory-modal').classList.contains('hidden') ||
       !document.getElementById('shop-modal').classList.contains('hidden') ||
       !document.getElementById('sleep-modal').classList.contains('hidden') ||
+      !document.getElementById('coop-modal')?.classList.contains('hidden') ||
       !document.getElementById('options-modal').classList.contains('hidden') ||
       !document.getElementById('confirm-modal').classList.contains('hidden') ||
       !document.getElementById('title-screen').classList.contains('hidden')
@@ -212,6 +294,7 @@ export class UIManager {
     document.getElementById('inventory-modal').classList.add('hidden');
     document.getElementById('shop-modal').classList.add('hidden');
     document.getElementById('sleep-modal').classList.add('hidden');
+    document.getElementById('coop-modal')?.classList.add('hidden');
     document.getElementById('options-modal').classList.add('hidden');
     document.getElementById('confirm-modal').classList.add('hidden');
   }
@@ -245,6 +328,117 @@ export class UIManager {
   openSleepModal() {
     this.closeAllModals();
     document.getElementById('sleep-modal').classList.remove('hidden');
+  }
+
+  openCoopModal() {
+    this.closeAllModals();
+    document.getElementById('coop-modal')?.classList.remove('hidden');
+  }
+
+  toggleCoopModal() {
+    const modal = document.getElementById('coop-modal');
+    if (!modal) return;
+    const willOpen = modal.classList.contains('hidden');
+    this.closeAllModals();
+    if (willOpen) modal.classList.remove('hidden');
+  }
+
+  setCoopName(name) {
+    const input = document.getElementById('coop-player-name');
+    if (input) input.value = name;
+  }
+
+  setCoopStatus(text) {
+    const el = document.getElementById('coop-room-status');
+    if (el) el.textContent = text;
+  }
+
+  setCoopConnectedState(connected) {
+    document.getElementById('btn-coop-disconnect')?.classList.toggle('hidden', !connected);
+    document.getElementById('coop-hud-badge')?.classList.toggle('hidden', !connected);
+  }
+
+  _applyPingValue(el, ms) {
+    if (!el) return;
+    el.classList.remove('ping-good', 'ping-medium', 'ping-bad');
+    if (typeof ms !== 'number' || Number.isNaN(ms)) {
+      el.textContent = '-- ms';
+      return;
+    }
+    el.textContent = `${ms} ms`;
+    if (ms < 80) el.classList.add('ping-good');
+    else if (ms <= 180) el.classList.add('ping-medium');
+    else el.classList.add('ping-bad');
+  }
+
+  setPeerInfo(peerId, rtt = null, serverRtt = null) {
+    const idEl = document.getElementById('coop-peer-id');
+    if (idEl) idEl.textContent = peerId || '--';
+    this._applyPingValue(document.getElementById('coop-p2p-ping'), rtt);
+    this._applyPingValue(document.getElementById('coop-server-ping'), serverRtt);
+    const hudPing = document.getElementById('coop-hud-ping');
+    if (hudPing) {
+      hudPing.textContent = typeof rtt === 'number' ? `${rtt} ms` : '-- ms';
+    }
+  }
+
+  showCoopInviteQR(roomCode, shareUrl) {
+    document.getElementById('coop-qr-panel')?.classList.remove('hidden');
+    const codeEl = document.getElementById('coop-active-room');
+    if (codeEl) codeEl.textContent = roomCode;
+    const linkEl = document.getElementById('coop-share-link');
+    if (linkEl) linkEl.value = shareUrl;
+    const canvas = document.getElementById('coop-qr-canvas');
+    if (canvas) drawQrCodeToCanvas(canvas, shareUrl);
+    const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    document.getElementById('coop-qr-warning')?.classList.toggle('hidden', !isLocalhost);
+  }
+
+  hideCoopInviteQR() {
+    document.getElementById('coop-qr-panel')?.classList.add('hidden');
+  }
+
+  appendCoopChat({ id = null, fromSelf = false, senderName = 'Farmer', message = '', timestamp = Date.now(), status = '' }) {
+    const log = document.getElementById('coop-chat-log');
+    if (!log) return;
+
+    const entry = document.createElement('div');
+    entry.className = `coop-chat-entry${fromSelf ? '' : ' is-peer'}`;
+
+    const meta = document.createElement('div');
+    meta.className = 'coop-chat-meta';
+
+    const author = document.createElement('span');
+    const timeStr = new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    author.textContent = `[${timeStr}] ${senderName}`;
+
+    const statusEl = document.createElement('span');
+    statusEl.className = 'coop-chat-status';
+    if (status === 'delivered') {
+      statusEl.classList.add('is-delivered');
+      statusEl.textContent = 'Delivered';
+    } else if (status === 'queued') {
+      statusEl.textContent = 'Queued';
+    }
+    if (id && fromSelf) {
+      this._chatEntries.set(id, statusEl);
+    }
+
+    const body = document.createElement('div');
+    body.textContent = message;
+
+    meta.append(author, statusEl);
+    entry.append(meta, body);
+    log.appendChild(entry);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  markCoopChatDelivered(msgId) {
+    const statusEl = this._chatEntries.get(msgId);
+    if (!statusEl) return;
+    statusEl.classList.add('is-delivered');
+    statusEl.textContent = 'Delivered';
+    this._chatEntries.delete(msgId);
   }
 
   toggleOptions() {

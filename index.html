@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Forest &amp; Furrows — Isometric Forest Survival &amp; Farming</title>
   <link rel="stylesheet" href="./styles/main.css" />
+  <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
       "imports": {
@@ -42,6 +43,7 @@
         <div class="meta-row">
           <span class="gold-badge">🪙 <strong id="gold-text">150</strong> G</span>
           <span class="xp-badge">⭐ Lv.<strong id="level-text">1</strong></span>
+          <span id="coop-hud-badge" class="coop-hud-badge hidden">🌐 <strong id="coop-hud-ping">-- ms</strong></span>
           <span id="carry-badge" class="carry-badge hidden">🪨 Carrying Stone</span>
         </div>
       </div>
@@ -110,7 +112,7 @@
       </div>
     </div>
 
-    <!-- Top Right: Season, Day, Clock, Audio, Options & Save Buttons -->
+    <!-- Top Right: Season, Day, Clock, Audio, Co-op, Options & Save Buttons -->
     <div class="hud-panel hud-top-right">
       <div class="calendar-row">
         <span id="season-badge" class="season-badge spring">🌸 Spring</span>
@@ -123,6 +125,7 @@
       <div class="hud-actions">
         <button id="btn-inventory" class="retro-btn small" title="Inventory (I / Tab)">🎒 Bag</button>
         <button id="btn-shop" class="retro-btn small" title="Merchant & Upgrades (B)">🏪 Shop</button>
+        <button id="btn-coop" class="retro-btn small" title="Online Co-op Lobby & QR">🌐</button>
         <button id="btn-options" class="retro-btn small" title="Performance & Options (O)">⚙️</button>
         <button id="btn-audio" class="retro-btn small" title="Toggle Sound (M)">🔊</button>
         <button id="btn-save" class="retro-btn small" title="Save Game">💾</button>
@@ -215,6 +218,65 @@
         <div class="modal-footer">
           <button id="btn-sleep-confirm" class="retro-btn primary">😴 Sleep Until Morning</button>
           <button class="retro-btn" data-close="sleep-modal">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Online Co-op Lobby & QR Modal (PeerJS P2P) -->
+  <div id="coop-modal" class="modal hidden" role="dialog" aria-label="Online Co-op Lobby">
+    <div class="modal-window">
+      <div class="modal-header">
+        <h2>🌐 Online Co-op Lobby (PeerJS)</h2>
+        <button class="close-btn" data-close="coop-modal">✕</button>
+      </div>
+      <div class="modal-body coop-lobby-body">
+        <div class="coop-row">
+          <label for="coop-player-name" class="coop-label">Your Farmer Name</label>
+          <div class="inline-copy">
+            <input type="text" id="coop-player-name" class="retro-input" placeholder="Enter your name..." maxlength="24" />
+            <button type="button" id="btn-coop-save-name" class="retro-btn small">Set Name</button>
+          </div>
+        </div>
+
+        <div class="lobby-meta-row">
+          <span>Peer ID: <strong id="coop-peer-id">--</strong></span>
+          <span>P2P Ping: <strong id="coop-p2p-ping" class="ping-pill">-- ms</strong></span>
+          <span>Server Ping: <strong id="coop-server-ping" class="ping-pill">-- ms</strong></span>
+        </div>
+
+        <div class="coop-actions-row">
+          <button type="button" id="btn-coop-create" class="retro-btn primary">Create Room</button>
+          <div class="inline-copy coop-join-wrap">
+            <input type="text" id="coop-room-input" class="retro-input" placeholder="Room Code or Peer ID" maxlength="64" />
+            <button type="button" id="btn-coop-join" class="retro-btn">Join</button>
+          </div>
+          <button type="button" id="btn-coop-disconnect" class="retro-btn danger hidden">Leave</button>
+        </div>
+
+        <div id="coop-room-status" class="coop-room-status">Not connected to a room.</div>
+
+        <div id="coop-qr-panel" class="qr-panel hidden">
+          <canvas id="coop-qr-canvas" width="168" height="168" aria-label="Room invite QR code"></canvas>
+          <div class="qr-meta">
+            <span>Room Code: <strong id="coop-active-room">----</strong></span>
+            <div class="inline-copy">
+              <input type="text" id="coop-share-link" class="retro-input" readonly />
+              <button type="button" id="btn-coop-copy-link" class="retro-btn small">Copy Link</button>
+            </div>
+            <p id="coop-qr-warning" class="qr-warning hidden">
+              Warning: Using localhost — other devices cannot scan this. Open via your LAN IP or hosted URL.
+            </p>
+          </div>
+        </div>
+
+        <div class="coop-chat-section">
+          <div class="coop-label">Co-op Chat</div>
+          <div id="coop-chat-log" class="coop-chat-log"></div>
+          <div class="inline-copy">
+            <input type="text" id="coop-chat-input" class="retro-input" placeholder="Send a message to your partner..." maxlength="200" autocomplete="off" />
+            <button type="button" id="btn-coop-chat-send" class="retro-btn small primary">Send</button>
+          </div>
         </div>
       </div>
     </div>

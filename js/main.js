@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { AudioManager } from './AudioManager.js';
 import { DEFAULT_BOT_SETTINGS, DEFAULT_OPTIONS } from './Config.js';
 import { GameSystems } from './GameSystems.js';
+import { NetworkClient } from './NetworkClient.js';
 import { PlayerController } from './PlayerController.js';
 import { SceneWorld } from './SceneWorld.js';
 import { TextureAtlas } from './TextureAtlas.js';
@@ -87,7 +88,7 @@ function updateCameraProjection() {
 }
 window.addEventListener('resize', updateCameraProjection);
 
-// 2. Core Game Modules
+// 2. Core Game Modules & PeerJS P2P Client
 const audio = new AudioManager();
 const atlas = new TextureAtlas();
 const worldState = new WorldState();
@@ -99,10 +100,14 @@ sceneWorld.init();
 
 const ui = new UIManager(systems, atlas, audio, gameOptions);
 const player = new PlayerController(worldState, sceneWorld, systems, audio, ui);
+const net = new NetworkClient();
 
 systems.options = gameOptions;
 player.setOptions(gameOptions);
 player.setBotSettings(botSettings);
+
+ui.setCoopName(net.getUsername());
+ui.setPeerInfo(net.peer?.id || '--', net.rtt, net.serverRtt);
 
 ui.onOptionsChange = (newOpts) => {
   gameOptions = { ...newOpts };
@@ -153,7 +158,203 @@ document.addEventListener('fullscreenchange', () => {
   document.body.classList.toggle('is-fullscreen', !!document.fullscreenElement);
 });
 
-// Collapsible Top-Left Bot Menu
+// 3. PeerJS Online Co-op Bindings
+player.onLocalWorldEvent = (event) => {
+  if (net.connected) {
+    net.sendWorldEvent(event);
+  }
+};
+
+ui.onCoopSaveName = (name) => {
+  const updated = net.setUsername(name);
+  ui.setCoopName(updated);
+  ui.setCoopStatus(`Farmer name set to "${updated}".`);
+};
+
+ui.onCoopCreate = () => {
+  audio.unlock();
+  ui.setCoopStatus('Starting PeerJS room...');
+  net.createRoom();
+};
+
+ui.onCoopJoin = (code) => {
+  audio.unlock();
+  if (!code) {
+    ui.setCoopStatus('Please enter a room code or Peer ID.');
+    return;
+  }
+  ui.setCoopStatus(`Connecting to room ${code}...`);
+  net.joinRoom(code);
+};
+
+ui.onCoopDisconnect = () => {
+  net.disconnect();
+  player.setOnlineMode(false);
+  ui.setCoopConnectedState(false);
+  ui.hideCoopInviteQR();
+  ui.setCoopStatus('Disconnected from room.');
+  ui.toast('Disconnected from online co-op session.');
+};
+
+ui.onCoopSendChat = (message) => {
+  const msgId = net.sendChat(message);
+  if (msgId) {
+    ui.appendCoopChat({
+      id: msgId,
+      fromSelf: true,
+      senderName: `${net.getUsername()} (You)`,
+      message,
+      timestamp: Date.now(),
+      status: net.connected ? 'delivered' : 'queued',
+    });
+  }
+};
+
+net.on('peer_status', (msg) => {
+  ui.setPeerInfo(msg.peerId, net.rtt, net.serverRtt);
+});
+
+net.on('ping', (msg) => {
+  ui.setPeerInfo(net.peer?.id || '--', msg.rtt, net.serverRtt);
+});
+
+net.on('server_ping', (msg) => {
+  ui.setPeerInfo(net.peer?.id || '--', net.rtt, msg.rtt);
+});
+
+net.on('room_created', (msg) => {
+  player.setOnlineMode(true);
+  ui.setCoopConnectedState(true);
+  ui.setPeerInfo(msg.peerId, net.rtt, net.serverRtt);
+  ui.setCoopStatus(`Room ${msg.room} ready. Share link or QR with your partner!`);
+
+  const shareUrl = `${window.location.origin}${window.location.pathname}?join=${encodeURIComponent(msg.room)}`;
+  ui.showCoopInviteQR(msg.room, shareUrl);
+  ui.toast(`Co-op Room ${msg.room} created!`, 'good');
+});
+
+net.on('room_joined', (msg) => {
+  player.setOnlineMode(true);
+  ui.setCoopConnectedState(true);
+  ui.hideCoopInviteQR();
+  ui.setCoopStatus(`Connected to ${msg.hostName || 'Host'} in room ${msg.room}.`);
+
+  if (!net.isHost) {
+    net.requestWorldSnapshot();
+  }
+  ui.toast(`Joined co-op session with ${net.opponentName}!`, 'good');
+});
+
+net.on('opponent_joined', (msg) => {
+  ui.setCoopStatus(`${msg.opponentName} joined! Synchronizing world...`);
+  if (net.isHost) {
+    const snapshot = worldState.exportWorldSnapshot({
+      day: systems.day,
+      seasonIdx: systems.seasonIdx,
+      minutesOfDay: systems.minutesOfDay,
+      totalDaysPassed: systems.totalDaysPassed,
+    });
+    net.sendWorldSnapshot(snapshot);
+  }
+  ui.toast(`${msg.opponentName} joined your homestead!`, 'good');
+});
+
+net.on('opponent_reconnected', () => {
+  ui.setCoopStatus(`${net.opponentName} reconnected.`);
+  if (net.isHost) {
+    const snapshot = worldState.exportWorldSnapshot({
+      day: systems.day,
+      seasonIdx: systems.seasonIdx,
+      minutesOfDay: systems.minutesOfDay,
+      totalDaysPassed: systems.totalDaysPassed,
+    });
+    net.sendWorldSnapshot(snapshot);
+  }
+  ui.toast(`${net.opponentName} reconnected.`, 'good');
+});
+
+net.on('opponent_left', () => {
+  ui.setCoopStatus('Partner disconnected.');
+  player.remoteP2.active = false;
+  sceneWorld.updatePlayer2Visual(false);
+  ui.toast(`${net.opponentName || 'Partner'} left the co-op session.`, 'warn');
+});
+
+net.on('request_snapshot', () => {
+  if (net.isHost) {
+    const snapshot = worldState.exportWorldSnapshot({
+      day: systems.day,
+      seasonIdx: systems.seasonIdx,
+      minutesOfDay: systems.minutesOfDay,
+      totalDaysPassed: systems.totalDaysPassed,
+    });
+    net.sendWorldSnapshot(snapshot);
+  }
+});
+
+net.on('world_snapshot', (msg) => {
+  const meta = worldState.importWorldSnapshot(msg.snapshot);
+  if (meta) {
+    systems.day = meta.day ?? systems.day;
+    systems.seasonIdx = meta.seasonIdx ?? systems.seasonIdx;
+    systems.minutesOfDay = meta.minutesOfDay ?? systems.minutesOfDay;
+    systems.totalDaysPassed = meta.totalDaysPassed ?? systems.totalDaysPassed;
+  }
+  sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id);
+  ui.refreshAll();
+  ui.toast('World synchronized with host!', 'good');
+});
+
+net.on('world_event', (msg) => {
+  if (!msg.event) return;
+  if (msg.event.kind === 'tile_update') {
+    const tile = worldState.applyTileSnapshot(msg.event.tile);
+    if (tile) {
+      sceneWorld.syncTileObject(tile);
+    }
+  } else if (msg.event.kind === 'drops_sync') {
+    worldState.droppedItems = Array.isArray(msg.event.droppedItems) ? msg.event.droppedItems : [];
+    sceneWorld.syncDrops();
+  }
+});
+
+net.on('sleep_advance', (msg) => {
+  systems.day = msg.day ?? systems.day;
+  systems.seasonIdx = msg.seasonIdx ?? systems.seasonIdx;
+  systems.minutesOfDay = msg.minutesOfDay ?? systems.minutesOfDay;
+  systems.energy = systems.maxEnergy;
+  systems.hp = systems.maxHp;
+  sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id);
+  audio.play('sleep');
+  ui.refreshAll();
+  ui.toast(`Homestead rested! Advanced to ${systems.getCurrentSeason().name} Day ${systems.day}.`, 'good');
+});
+
+net.on('chat', (msg) => {
+  ui.appendCoopChat({
+    id: msg.id,
+    fromSelf: false,
+    senderName: msg.senderName || net.opponentName || 'Partner',
+    message: msg.message,
+    timestamp: msg.timestamp || Date.now(),
+  });
+  ui.toast(`${msg.senderName || 'Partner'}: ${msg.message}`);
+});
+
+net.on('message_ack', (msg) => {
+  ui.markCoopChatDelivered(msg.id);
+});
+
+net.on('player_state', (msg) => {
+  player.applyRemotePlayerState(msg);
+});
+
+net.on('error', (msg) => {
+  ui.setCoopStatus(msg.message || 'PeerJS network error.');
+  ui.toast(msg.message || 'Multiplayer error.', 'warn');
+});
+
+// 4. Collapsible Top-Left Bot Menu
 const botMenuEl = document.getElementById('bot-menu');
 const botTabBtn = document.getElementById('btn-bot-tab');
 const botPanel = document.getElementById('bot-panel');
@@ -233,12 +434,20 @@ let gameStarted = false;
 const camTarget = new THREE.Vector3(player.wx, 0, player.wz);
 const camTarget2 = new THREE.Vector3(player.p2.wx, 0, player.p2.wz);
 
-// 3. Sleep, Season Transition & Save Hooks
+// 5. Sleep, Season Transition & Save Hooks
 function handleSleep(fainted = false) {
   const res = systems.sleepAndAdvanceDay(fainted);
   sceneWorld.rebuildAllObjects(res.season.id);
   audio.play('sleep');
   ui.refreshAll();
+
+  if (net.connected && net.isHost) {
+    net.sendSleepAdvance({
+      day: systems.day,
+      seasonIdx: systems.seasonIdx,
+      minutesOfDay: systems.minutesOfDay,
+    });
+  }
 
   if (fainted) {
     ui.toast(`Passed out past midnight! Woke up on ${res.season.name} Day ${systems.day}.`, 'warn');
@@ -258,7 +467,7 @@ ui.onManualSave = () => {
   ui.toast(`Saved to Slot ${worldState.activeSlot + 1}!`, 'good');
 };
 
-// 4. Title Screen Save Slots (5 Local Slots)
+// 6. Title Screen Save Slots (5 Local Slots)
 ui.onSelectNewSlot = (slotIdx) => {
   audio.unlock();
   worldState.activeSlot = slotIdx;
@@ -296,7 +505,17 @@ ui.onSelectLoadSlot = (slotIdx) => {
 
 ui.renderSaveSlots();
 
-// 5. Input Listeners (Keyboard, Mouse & Touch)
+// 7. Auto-Join Co-op from URL parameter (?join=CODE or ?room=CODE)
+const urlParams = new URLSearchParams(window.location.search);
+const autoJoinCode = urlParams.get('join') || urlParams.get('room');
+if (autoJoinCode) {
+  ui.onSelectLoadSlot(0);
+  ui.openCoopModal();
+  ui.setCoopStatus(`Auto-connecting to room ${autoJoinCode}...`);
+  net.joinRoom(autoJoinCode);
+}
+
+// 8. Input Listeners (Keyboard, Mouse & Touch)
 window.addEventListener('keydown', (e) => {
   audio.unlock();
   if (e.code === 'KeyF') {
@@ -411,13 +630,14 @@ window.addEventListener('wheel', (e) => {
   ui.refreshHUD();
 });
 
-// 6. Main Animation Loop (THREE.Timer)
+// 9. Main Animation Loop (THREE.Timer)
 const timer = new THREE.Timer();
 timer.connect(document);
 
 let hudTick = 0;
 let fpsFrames = 0;
 let fpsTimer = 0;
+let netSyncTimer = 0;
 
 renderer.setAnimationLoop(() => {
   timer.update();
@@ -437,6 +657,21 @@ renderer.setAnimationLoop(() => {
   if (gameStarted) {
     player.update(dt, elapsed, camera, modalsOpen);
 
+    // Fast unreliable P2P position/animation broadcast (~14 Hz)
+    if (net.connected) {
+      netSyncTimer += dt;
+      if (netSyncTimer >= 0.07) {
+        netSyncTimer = 0;
+        net.sendPlayerState({
+          wx: player.wx,
+          wz: player.wz,
+          dir: player.dir,
+          animName: player.animName,
+          inInterior: player.inInterior,
+        });
+      }
+    }
+
     if (!modalsOpen) {
       systems.playtimeSeconds += dt;
       systems.updateTime(dt, () => handleSleep(true));
@@ -453,11 +688,13 @@ renderer.setAnimationLoop(() => {
 
   const w = window.innerWidth;
   const h = window.innerHeight;
-  const coopActive = gameStarted && gameOptions.coopMode && !player.inInterior;
-  const playersDist = coopActive
+
+  // Local splitscreen active only when not connected to remote peer
+  const localSplitscreenActive = gameStarted && !net.connected && gameOptions.coopMode && !player.inInterior;
+  const playersDist = localSplitscreenActive
     ? Math.hypot(player.wx - player.p2.wx, player.wz - player.p2.wz)
     : 0;
-  const useSplit = coopActive && playersDist > 8.5;
+  const useSplit = localSplitscreenActive && playersDist > 8.5;
 
   if (useSplit) {
     splitDivider.classList.remove('hidden');
@@ -505,8 +742,8 @@ renderer.setAnimationLoop(() => {
     camera.right = VIEW_SIZE * fullAspect;
     camera.updateProjectionMatrix();
 
-    const targetX = coopActive ? (player.wx + player.p2.wx) * 0.5 : player.wx;
-    const targetZ = coopActive ? (player.wz + player.p2.wz) * 0.5 : player.wz;
+    const targetX = localSplitscreenActive ? (player.wx + player.p2.wx) * 0.5 : player.wx;
+    const targetZ = localSplitscreenActive ? (player.wz + player.p2.wz) * 0.5 : player.wz;
     camTarget.x = THREE.MathUtils.lerp(camTarget.x, targetX, 1 - Math.exp(-8 * dt));
     camTarget.z = THREE.MathUtils.lerp(camTarget.z, targetZ, 1 - Math.exp(-8 * dt));
     camera.position.copy(camTarget).add(CAM_OFFSET);
