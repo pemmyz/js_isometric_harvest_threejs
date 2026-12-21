@@ -165,21 +165,88 @@ mb1Btn.addEventListener('click', (e) => {
 });
 
 let wakeLock = null;
+let wakeLockPending = false;
+let fallbackVideo = null;
+let fallbackInterval = null;
+
+function startVideoWakeFallback() {
+  if (fallbackVideo) {
+    fallbackVideo.play().catch(() => {});
+    return;
+  }
+  const c = document.createElement('canvas');
+  c.width = 2;
+  c.height = 2;
+  const ctx = c.getContext('2d');
+  let flip = false;
+  fallbackInterval = setInterval(() => {
+    flip = !flip;
+    ctx.fillStyle = flip ? '#000000' : '#010101';
+    ctx.fillRect(0, 0, 2, 2);
+  }, 1000);
+
+  if (typeof c.captureStream !== 'function') return;
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.setAttribute('playsinline', '');
+  video.setAttribute('muted', '');
+  video.srcObject = c.captureStream(1);
+  video.style.cssText =
+    'position:fixed;width:2px;height:2px;opacity:0.01;pointer-events:none;bottom:0;left:0;z-index:-1;';
+  document.body.appendChild(video);
+  fallbackVideo = video;
+  video.play().catch((err) => {
+    console.warn('Video wake fallback failed:', err);
+  });
+}
+
+function stopVideoWakeFallback() {
+  if (fallbackInterval) {
+    clearInterval(fallbackInterval);
+    fallbackInterval = null;
+  }
+  if (fallbackVideo) {
+    fallbackVideo.pause();
+    const stream = fallbackVideo.srcObject;
+    if (stream && typeof stream.getTracks === 'function') {
+      stream.getTracks().forEach((t) => t.stop());
+    }
+    fallbackVideo.srcObject = null;
+    fallbackVideo.remove();
+    fallbackVideo = null;
+  }
+}
 
 async function requestWakeLock() {
-  if (!('wakeLock' in navigator) || wakeLock || document.visibilityState !== 'visible') return;
+  if (wakeLock || wakeLockPending || document.visibilityState !== 'visible') return;
+
+  if (!('wakeLock' in navigator)) {
+    ui.toast('WakeLock unavailable (needs HTTPS). Using fallback.', 'warn');
+    startVideoWakeFallback();
+    return;
+  }
+
+  wakeLockPending = true;
   try {
-    wakeLock = await navigator.wakeLock.request('screen');
-    wakeLock.addEventListener('release', () => {
-      wakeLock = null;
+    const lock = await navigator.wakeLock.request('screen');
+    wakeLock = lock;
+    stopVideoWakeFallback();
+    lock.addEventListener('release', () => {
+      if (wakeLock === lock) wakeLock = null;
     });
-  } catch {
-    // Blocked by battery saver, low battery, or permissions policy
+  } catch (err) {
     wakeLock = null;
+    ui.toast(`WakeLock blocked: ${err.name || err.message}`, 'warn');
+    console.warn('WakeLock failed:', err);
+    startVideoWakeFallback();
+  } finally {
+    wakeLockPending = false;
   }
 }
 
 async function releaseWakeLock() {
+  stopVideoWakeFallback();
   if (!wakeLock) return;
   const lock = wakeLock;
   wakeLock = null;
@@ -189,6 +256,11 @@ async function releaseWakeLock() {
     // Already released
   }
 }
+
+// Also trigger inside the user click gesture on the fullscreen button
+document.getElementById('btn-fullscreen')?.addEventListener('click', () => {
+  if (!document.fullscreenElement) requestWakeLock();
+});
 
 document.addEventListener('fullscreenchange', () => {
   const isFs = !!document.fullscreenElement;
