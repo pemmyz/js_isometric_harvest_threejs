@@ -286,10 +286,10 @@ export class SceneWorld {
 
     const wallMat = this._applyStencil(new THREE.MeshLambertMaterial({
       map: this.atlas.getMaterialTexture('cabin_wall', '#7d4f2b'),
-    }), 0);
+    }), 1);
     const roofMat = this._applyStencil(new THREE.MeshLambertMaterial({
       map: this.atlas.getMaterialTexture('cabin_roof', '#873627'),
-    }), 0);
+    }), 1);
 
     const body = new THREE.Mesh(new THREE.BoxGeometry(1.85, 1.35, 1.85), wallMat);
     body.position.y = 0.675;
@@ -305,7 +305,7 @@ export class SceneWorld {
 
     const chimney = new THREE.Mesh(
       new THREE.BoxGeometry(0.32, 0.75, 0.32),
-      this._applyStencil(new THREE.MeshLambertMaterial({ color: '#5c5856' }), 0)
+      this._applyStencil(new THREE.MeshLambertMaterial({ color: '#5c5856' }), 1)
     );
     chimney.position.set(-0.5, 2.0, -0.4);
     chimney.castShadow = true;
@@ -313,12 +313,12 @@ export class SceneWorld {
 
     const door = new THREE.Mesh(
       new THREE.BoxGeometry(0.5, 0.85, 0.08),
-      this._applyStencil(new THREE.MeshLambertMaterial({ color: '#452814' }), 0)
+      this._applyStencil(new THREE.MeshLambertMaterial({ color: '#452814' }), 1)
     );
     door.position.set(0, 0.425, 0.94);
     cabin.add(door);
 
-    this.windowMat = this._applyStencil(new THREE.MeshBasicMaterial({ color: '#ffcf66' }), 0);
+    this.windowMat = this._applyStencil(new THREE.MeshBasicMaterial({ color: '#ffcf66' }), 1);
     const win = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.4, 0.08), this.windowMat);
     win.position.set(0.55, 0.75, 0.94);
     cabin.add(win);
@@ -337,7 +337,7 @@ export class SceneWorld {
 
     const crate = new THREE.Mesh(
       new THREE.BoxGeometry(0.82, 0.62, 0.72),
-      this._applyStencil(new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('cabin_wall', '#9c6635') }), 0)
+      this._applyStencil(new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('cabin_wall', '#9c6635') }), 1)
     );
     crate.position.y = 0.31;
     crate.castShadow = true;
@@ -346,7 +346,7 @@ export class SceneWorld {
 
     const lid = new THREE.Mesh(
       new THREE.BoxGeometry(0.88, 0.14, 0.78),
-      this._applyStencil(new THREE.MeshLambertMaterial({ color: '#5c381c' }), 0)
+      this._applyStencil(new THREE.MeshLambertMaterial({ color: '#5c381c' }), 1)
     );
     lid.position.y = 0.66;
     lid.castShadow = true;
@@ -776,7 +776,7 @@ export class SceneWorld {
 
     if (tree.isStump) {
       const stumpMat = this._getMat(`stump_bark_${def.bark}`, () =>
-        this._applyStencil(new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('bark', def.bark) }), 0)
+        this._applyStencil(new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('bark', def.bark) }), 1)
       );
       const stump = new THREE.Mesh(
         this._getGeo(`stump_${segs}`, () => new THREE.CylinderGeometry(0.2, 0.28, 0.42, segs)),
@@ -859,7 +859,7 @@ export class SceneWorld {
     const mat = this._getMat(`rock_${def.color}_${def.veinColor || ''}`, () =>
       this._applyStencil(new THREE.MeshLambertMaterial({
         map: this.atlas.getMaterialTexture('rock', def.color, def.veinColor),
-      }), 0)
+      }), 1)
     );
     const mesh = new THREE.Mesh(this.rockGeo, mat);
     mesh.scale.set(def.scale * 1.1, def.scale * 0.82, def.scale);
@@ -873,11 +873,11 @@ export class SceneWorld {
   _createCropObject(crop) {
     const mat = this._getMat(`cropmat_${crop.cropId}_${crop.stage}`, () => {
       const tex = this.atlas.getCropTexture(crop.cropId, crop.stage);
-      return new THREE.SpriteMaterial({
+      return this._applyStencil(new THREE.SpriteMaterial({
         map: tex,
         transparent: true,
         alphaTest: 0.4,
-      });
+      }), 1);
     });
     const sprite = new THREE.Sprite(mat);
     const size = crop.stage === 4 ? 0.88 : 0.72;
@@ -892,7 +892,7 @@ export class SceneWorld {
         : this.currentSeasonId === 'winter' ? '#b8cfd9'
         : '#3d8534';
       const mat = this._getMat(`bush_${col}`, () =>
-        this._applyStencil(new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('foliage', col) }), 0)
+        this._applyStencil(new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('foliage', col) }), 1)
       );
       const mesh = new THREE.Mesh(
         this._getGeo('bush_geo', () => new THREE.DodecahedronGeometry(0.32, 0)),
@@ -943,7 +943,7 @@ export class SceneWorld {
   _createDecorObject(decor, idx, pos) {
     if (decor.kind === 'fence') {
       const mat = this._getMat('fence_wood', () =>
-        this._applyStencil(new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('cabin_wall', '#8c5a30') }), 0)
+        this._applyStencil(new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('cabin_wall', '#8c5a30') }), 1)
       );
       const group = new THREE.Group();
       const postGeo = this._getGeo('f_post', () => new THREE.BoxGeometry(0.16, 0.72, 0.16));
@@ -966,13 +966,13 @@ export class SceneWorld {
       const group = new THREE.Group();
       const post = new THREE.Mesh(
         this._getGeo('l_post', () => new THREE.BoxGeometry(0.14, 0.85, 0.14)),
-        this._getMat('l_post_mat', () => this._applyStencil(new THREE.MeshLambertMaterial({ color: '#453224' }), 0))
+        this._getMat('l_post_mat', () => this._applyStencil(new THREE.MeshLambertMaterial({ color: '#453224' }), 1))
       );
       post.position.y = 0.425;
       post.castShadow = true;
       const lamp = new THREE.Mesh(
         this._getGeo('l_lamp', () => new THREE.BoxGeometry(0.24, 0.28, 0.24)),
-        this._getMat('l_lamp_mat', () => this._applyStencil(new THREE.MeshBasicMaterial({ color: '#ffdf75' }), 0))
+        this._getMat('l_lamp_mat', () => this._applyStencil(new THREE.MeshBasicMaterial({ color: '#ffdf75' }), 1))
       );
       lamp.position.y = 0.92;
       group.add(post, lamp);
