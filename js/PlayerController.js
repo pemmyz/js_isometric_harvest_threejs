@@ -906,7 +906,7 @@ export class PlayerController {
     const idx = this.systems.slots.findIndex((s) => s && s.itemId === toolId);
     if (idx >= 0) {
       this.systems.selectedQuickIdx = idx;
-      if (idx < 9) this.ui.refreshQuickbar();
+      if (idx < 10) this.ui.refreshQuickbar();
     }
   }
 

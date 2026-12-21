@@ -137,6 +137,16 @@ ui.onMobileRunToggle = () => {
   return player.mobileRun;
 };
 
+ui.onQuickSlotClick = (slotIdx) => {
+  audio.unlock();
+  systems.selectedQuickIdx = slotIdx;
+  ui.refreshQuickbar();
+  ui.refreshHUD();
+  if (!gameStarted || ui.isAnyModalOpen()) return;
+
+  player.triggerWorldButtonClick(camera);
+};
+
 const mb1Btn = document.getElementById('btn-mob-mb1');
 
 ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend'].forEach((evt) => {
@@ -553,13 +563,12 @@ window.addEventListener('keydown', (e) => {
 
   if (ui.isAnyModalOpen()) return;
 
-  // Quickbar 1-9
+  // Quickbar 1-9, 0
   if (e.code.startsWith('Digit')) {
     const num = parseInt(e.code.replace('Digit', ''), 10);
-    if (num >= 1 && num <= 9) {
-      systems.selectedQuickIdx = num - 1;
-      ui.refreshQuickbar();
-      ui.refreshHUD();
+    if (num >= 0 && num <= 9) {
+      const slotIdx = num === 0 ? 9 : num - 1;
+      ui.onQuickSlotClick(slotIdx);
       return;
     }
   }
@@ -625,7 +634,7 @@ renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('wheel', (e) => {
   if (!gameStarted || ui.isAnyModalOpen()) return;
   const dir = e.deltaY > 0 ? 1 : -1;
-  systems.selectedQuickIdx = (systems.selectedQuickIdx + dir + 9) % 9;
+  systems.selectedQuickIdx = (systems.selectedQuickIdx + dir + 10) % 10;
   ui.refreshQuickbar();
   ui.refreshHUD();
 });

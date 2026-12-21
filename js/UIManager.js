@@ -30,6 +30,7 @@ export class UIManager {
     this.onMobileUse = null;
     this.onMobileAct = null;
     this.onMobileRunToggle = null;
+    this.onQuickSlotClick = null;
     this.onSelectNewSlot = null;
     this.onSelectLoadSlot = null;
 
@@ -555,11 +556,11 @@ export class UIManager {
     const bar = document.getElementById('quickbar');
     bar.innerHTML = '';
 
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < 10; i++) {
       const slot = this.systems.slots[i];
       const div = document.createElement('div');
       div.className = `quick-slot ${i === this.systems.selectedQuickIdx ? 'selected' : ''}`;
-      div.innerHTML = `<span class="slot-key">${i + 1}</span>`;
+      div.innerHTML = `<span class="slot-key">${i === 9 ? 0 : i + 1}</span>`;
 
       if (slot) {
         const def = ITEMS[slot.itemId];
@@ -584,10 +585,20 @@ export class UIManager {
         }
       }
 
-      div.addEventListener('click', () => {
-        this.systems.selectedQuickIdx = i;
-        this.refreshQuickbar();
-        this.refreshHUD();
+      ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend'].forEach((evt) => {
+        div.addEventListener(evt, (e) => e.stopPropagation());
+      });
+
+      div.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (this.onQuickSlotClick) {
+          this.onQuickSlotClick(i);
+        } else {
+          this.systems.selectedQuickIdx = i;
+          this.refreshQuickbar();
+          this.refreshHUD();
+        }
       });
 
       bar.appendChild(div);
@@ -622,8 +633,8 @@ export class UIManager {
       const slot = s.slots[idx];
       const cell = document.createElement('div');
       cell.className = `item-slot ${!slot ? 'empty' : ''} ${this.inspectedSlot === idx ? 'selected' : ''}`;
-      if (idx < 9) {
-        cell.innerHTML = `<span class="slot-key">${idx + 1}</span>`;
+      if (idx < 10) {
+        cell.innerHTML = `<span class="slot-key">${idx === 9 ? 0 : idx + 1}</span>`;
       }
 
       if (slot) {
@@ -692,10 +703,10 @@ export class UIManager {
 
     const actions = document.getElementById('inspector-actions');
 
-    if (idx >= 9) {
+    if (idx >= 10) {
       const equipBtn = document.createElement('button');
       equipBtn.className = 'retro-btn small primary';
-      equipBtn.textContent = `Swap to Slot ${this.systems.selectedQuickIdx + 1}`;
+      equipBtn.textContent = `Swap to Slot ${this.systems.selectedQuickIdx === 9 ? 0 : this.systems.selectedQuickIdx + 1}`;
       equipBtn.addEventListener('click', () => {
         this.systems.swapSlots(idx, this.systems.selectedQuickIdx);
         this.inspectedSlot = this.systems.selectedQuickIdx;
