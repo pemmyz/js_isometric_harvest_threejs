@@ -58,8 +58,10 @@ export class SceneWorld {
     // Player 1, cursor, focus & walk-destination ring
     this.playerGroup = null;
     this.playerSprite = null;
+    this.playerOutlineSprite = null;
     this.playerShadow = null;
     this.playerTex = null;
+    this.playerOutlineTex = null;
     this.hoverMarkers = [];
     this.focusMarker = null;
     this.walkMarker = null;
@@ -67,7 +69,9 @@ export class SceneWorld {
     // Co-op Player 2
     this.player2Group = null;
     this.player2Sprite = null;
+    this.player2OutlineSprite = null;
     this.player2Tex = null;
+    this.player2OutlineTex = null;
 
     // Lighting
     this.hemiLight = null;
@@ -206,6 +210,16 @@ export class SceneWorld {
     });
   }
 
+  _applyStencil(mat, ref) {
+    mat.stencilWrite = true;
+    mat.stencilRef = ref;
+    mat.stencilFunc = THREE.AlwaysStencilFunc;
+    mat.stencilFail = THREE.KeepStencilOp;
+    mat.stencilZFail = THREE.KeepStencilOp;
+    mat.stencilZPass = THREE.ReplaceStencilOp;
+    return mat;
+  }
+
   markTreeActive(tile) {
     this.activeTrees.add(tile);
   }
@@ -213,7 +227,7 @@ export class SceneWorld {
   _buildGround() {
     const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE);
     geo.rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshLambertMaterial({ map: this.groundTex });
+    const mat = this._applyStencil(new THREE.MeshLambertMaterial({ map: this.groundTex }), 0);
     this.groundMesh = new THREE.Mesh(geo, mat);
     this.groundMesh.receiveShadow = true;
     this.groundMesh.updateMatrix();
@@ -270,12 +284,12 @@ export class SceneWorld {
     const cabin = new THREE.Group();
     cabin.position.set(pos.x, 0, pos.z);
 
-    const wallMat = new THREE.MeshLambertMaterial({
+    const wallMat = this._applyStencil(new THREE.MeshLambertMaterial({
       map: this.atlas.getMaterialTexture('cabin_wall', '#7d4f2b'),
-    });
-    const roofMat = new THREE.MeshLambertMaterial({
+    }), 0);
+    const roofMat = this._applyStencil(new THREE.MeshLambertMaterial({
       map: this.atlas.getMaterialTexture('cabin_roof', '#873627'),
-    });
+    }), 0);
 
     const body = new THREE.Mesh(new THREE.BoxGeometry(1.85, 1.35, 1.85), wallMat);
     body.position.y = 0.675;
@@ -291,7 +305,7 @@ export class SceneWorld {
 
     const chimney = new THREE.Mesh(
       new THREE.BoxGeometry(0.32, 0.75, 0.32),
-      new THREE.MeshLambertMaterial({ color: '#5c5856' })
+      this._applyStencil(new THREE.MeshLambertMaterial({ color: '#5c5856' }), 0)
     );
     chimney.position.set(-0.5, 2.0, -0.4);
     chimney.castShadow = true;
@@ -299,12 +313,12 @@ export class SceneWorld {
 
     const door = new THREE.Mesh(
       new THREE.BoxGeometry(0.5, 0.85, 0.08),
-      new THREE.MeshLambertMaterial({ color: '#452814' })
+      this._applyStencil(new THREE.MeshLambertMaterial({ color: '#452814' }), 0)
     );
     door.position.set(0, 0.425, 0.94);
     cabin.add(door);
 
-    this.windowMat = new THREE.MeshBasicMaterial({ color: '#ffcf66' });
+    this.windowMat = this._applyStencil(new THREE.MeshBasicMaterial({ color: '#ffcf66' }), 0);
     const win = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.4, 0.08), this.windowMat);
     win.position.set(0.55, 0.75, 0.94);
     cabin.add(win);
@@ -323,7 +337,7 @@ export class SceneWorld {
 
     const crate = new THREE.Mesh(
       new THREE.BoxGeometry(0.82, 0.62, 0.72),
-      new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('cabin_wall', '#9c6635') })
+      this._applyStencil(new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('cabin_wall', '#9c6635') }), 0)
     );
     crate.position.y = 0.31;
     crate.castShadow = true;
@@ -332,7 +346,7 @@ export class SceneWorld {
 
     const lid = new THREE.Mesh(
       new THREE.BoxGeometry(0.88, 0.14, 0.78),
-      new THREE.MeshLambertMaterial({ color: '#5c381c' })
+      this._applyStencil(new THREE.MeshLambertMaterial({ color: '#5c381c' }), 0)
     );
     lid.position.y = 0.66;
     lid.castShadow = true;
@@ -501,15 +515,36 @@ export class SceneWorld {
     this.playerGroup.add(this.playerShadow);
 
     this.playerTex = this.atlas.getPlayerSpriteSheet();
-    const spriteMat = new THREE.SpriteMaterial({
+    const spriteMat = this._applyStencil(new THREE.SpriteMaterial({
       map: this.playerTex,
       transparent: true,
       alphaTest: 0.4,
-    });
+    }), 0);
     this.playerSprite = new THREE.Sprite(spriteMat);
     this.playerSprite.scale.set(0.95, 1.18, 1);
     this.playerSprite.position.y = 0.58;
     this.playerGroup.add(this.playerSprite);
+
+    this.playerOutlineTex = this.atlas.getPlayerOutlineSpriteSheet();
+    const outlineMat = new THREE.SpriteMaterial({
+      map: this.playerOutlineTex,
+      transparent: true,
+      alphaTest: 0.4,
+      depthTest: true,
+      depthFunc: THREE.GreaterDepth,
+      depthWrite: false,
+      stencilWrite: true,
+      stencilRef: 1,
+      stencilFunc: THREE.EqualStencilFunc,
+      stencilFail: THREE.KeepStencilOp,
+      stencilZFail: THREE.KeepStencilOp,
+      stencilZPass: THREE.KeepStencilOp,
+    });
+    this.playerOutlineSprite = new THREE.Sprite(outlineMat);
+    this.playerOutlineSprite.scale.set(0.95, 1.18, 1);
+    this.playerOutlineSprite.position.y = 0.58;
+    this.playerOutlineSprite.renderOrder = 20;
+    this.playerGroup.add(this.playerOutlineSprite);
 
     const spawnW = this.gridToWorld(this.world.spawnPos.gx, this.world.spawnPos.gz);
     this.playerGroup.position.set(spawnW.x, 0, spawnW.z);
@@ -523,6 +558,10 @@ export class SceneWorld {
     const col = info.start + frame;
 
     this.playerTex.offset.set(
+      col / PLAYER_COLS,
+      1 - (dir + 1) / PLAYER_ROWS
+    );
+    this.playerOutlineTex.offset.set(
       col / PLAYER_COLS,
       1 - (dir + 1) / PLAYER_ROWS
     );
@@ -543,16 +582,38 @@ export class SceneWorld {
 
     this.player2Tex = this.atlas.getPlayerSpriteSheet().clone();
     this.player2Tex.needsUpdate = true;
-    const spriteMat = new THREE.SpriteMaterial({
+    const spriteMat = this._applyStencil(new THREE.SpriteMaterial({
       map: this.player2Tex,
       color: 0x99d9ff, // Crisp blue tint to distinguish Player 2
       transparent: true,
       alphaTest: 0.4,
-    });
+    }), 0);
     this.player2Sprite = new THREE.Sprite(spriteMat);
     this.player2Sprite.scale.set(0.95, 1.18, 1);
     this.player2Sprite.position.y = 0.58;
     this.player2Group.add(this.player2Sprite);
+
+    this.player2OutlineTex = this.atlas.getPlayerOutlineSpriteSheet().clone();
+    this.player2OutlineTex.needsUpdate = true;
+    const outlineMat = new THREE.SpriteMaterial({
+      map: this.player2OutlineTex,
+      transparent: true,
+      alphaTest: 0.4,
+      depthTest: true,
+      depthFunc: THREE.GreaterDepth,
+      depthWrite: false,
+      stencilWrite: true,
+      stencilRef: 1,
+      stencilFunc: THREE.EqualStencilFunc,
+      stencilFail: THREE.KeepStencilOp,
+      stencilZFail: THREE.KeepStencilOp,
+      stencilZPass: THREE.KeepStencilOp,
+    });
+    this.player2OutlineSprite = new THREE.Sprite(outlineMat);
+    this.player2OutlineSprite.scale.set(0.95, 1.18, 1);
+    this.player2OutlineSprite.position.y = 0.58;
+    this.player2OutlineSprite.renderOrder = 20;
+    this.player2Group.add(this.player2OutlineSprite);
 
     this.scene.add(this.player2Group);
   }
@@ -566,6 +627,10 @@ export class SceneWorld {
     const frame = Math.floor(animTime * info.fps) % info.frames;
     const col = info.start + frame;
     this.player2Tex.offset.set(
+      col / PLAYER_COLS,
+      1 - (dir + 1) / PLAYER_ROWS
+    );
+    this.player2OutlineTex.offset.set(
       col / PLAYER_COLS,
       1 - (dir + 1) / PLAYER_ROWS
     );
@@ -709,14 +774,13 @@ export class SceneWorld {
     const s = def.scale;
     const segs = this.options.lowPolyGeometry ? 5 : 7;
 
-    const barkMat = this._getMat(`bark_${def.bark}`, () =>
-      new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('bark', def.bark) })
-    );
-
     if (tree.isStump) {
+      const stumpMat = this._getMat(`stump_bark_${def.bark}`, () =>
+        this._applyStencil(new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('bark', def.bark) }), 0)
+      );
       const stump = new THREE.Mesh(
         this._getGeo(`stump_${segs}`, () => new THREE.CylinderGeometry(0.2, 0.28, 0.42, segs)),
-        barkMat
+        stumpMat
       );
       stump.scale.set(s, 1, s);
       stump.position.y = 0.21;
@@ -725,6 +789,10 @@ export class SceneWorld {
       group.add(stump);
       return group;
     }
+
+    const barkMat = this._getMat(`bark_${def.bark}`, () =>
+      this._applyStencil(new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('bark', def.bark) }), 1)
+    );
 
     let leafColor = def.leaf;
     if (!def.evergreen) {
@@ -735,7 +803,7 @@ export class SceneWorld {
     }
 
     const leafMat = this._getMat(`leaf_${leafColor}`, () =>
-      new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('foliage', leafColor) })
+      this._applyStencil(new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('foliage', leafColor) }), 1)
     );
 
     const trunkH = 0.9 * s;
@@ -789,9 +857,9 @@ export class SceneWorld {
   _createRockObject(rock) {
     const def = ROCK_TYPES[rock.type];
     const mat = this._getMat(`rock_${def.color}_${def.veinColor || ''}`, () =>
-      new THREE.MeshLambertMaterial({
+      this._applyStencil(new THREE.MeshLambertMaterial({
         map: this.atlas.getMaterialTexture('rock', def.color, def.veinColor),
-      })
+      }), 0)
     );
     const mesh = new THREE.Mesh(this.rockGeo, mat);
     mesh.scale.set(def.scale * 1.1, def.scale * 0.82, def.scale);
@@ -824,7 +892,7 @@ export class SceneWorld {
         : this.currentSeasonId === 'winter' ? '#b8cfd9'
         : '#3d8534';
       const mat = this._getMat(`bush_${col}`, () =>
-        new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('foliage', col) })
+        this._applyStencil(new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('foliage', col) }), 0)
       );
       const mesh = new THREE.Mesh(
         this._getGeo('bush_geo', () => new THREE.DodecahedronGeometry(0.32, 0)),
@@ -875,7 +943,7 @@ export class SceneWorld {
   _createDecorObject(decor, idx, pos) {
     if (decor.kind === 'fence') {
       const mat = this._getMat('fence_wood', () =>
-        new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('cabin_wall', '#8c5a30') })
+        this._applyStencil(new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('cabin_wall', '#8c5a30') }), 0)
       );
       const group = new THREE.Group();
       const postGeo = this._getGeo('f_post', () => new THREE.BoxGeometry(0.16, 0.72, 0.16));
@@ -898,13 +966,13 @@ export class SceneWorld {
       const group = new THREE.Group();
       const post = new THREE.Mesh(
         this._getGeo('l_post', () => new THREE.BoxGeometry(0.14, 0.85, 0.14)),
-        this._getMat('l_post_mat', () => new THREE.MeshLambertMaterial({ color: '#453224' }))
+        this._getMat('l_post_mat', () => this._applyStencil(new THREE.MeshLambertMaterial({ color: '#453224' }), 0))
       );
       post.position.y = 0.425;
       post.castShadow = true;
       const lamp = new THREE.Mesh(
         this._getGeo('l_lamp', () => new THREE.BoxGeometry(0.24, 0.28, 0.24)),
-        this._getMat('l_lamp_mat', () => new THREE.MeshBasicMaterial({ color: '#ffdf75' }))
+        this._getMat('l_lamp_mat', () => this._applyStencil(new THREE.MeshBasicMaterial({ color: '#ffdf75' }), 0))
       );
       lamp.position.y = 0.92;
       group.add(post, lamp);

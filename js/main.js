@@ -36,7 +36,7 @@ let botSettings = loadBotSettings();
 const container = document.getElementById('game-container');
 
 // 1. Three.js Renderer, Scene & Isometric Orthographic Cameras
-const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: true });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;

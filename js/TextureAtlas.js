@@ -275,6 +275,51 @@ export class TextureAtlas {
     return tex;
   }
 
+  getPlayerOutlineSpriteSheet(colorHex = '#ffe44d') {
+    const key = `player_outline_${colorHex}`;
+    if (this.textures.has(key)) return this.textures.get(key);
+
+    const srcCanvas = this.getPlayerSpriteSheet().image;
+    const fw = 16;
+    const fh = 20;
+    const w = srcCanvas.width;
+    const h = srcCanvas.height;
+
+    const srcData = srcCanvas.getContext('2d').getImageData(0, 0, w, h).data;
+    const outCanvas = this._makeCanvas(w, h);
+    const outCtx = outCanvas.getContext('2d');
+    outCtx.fillStyle = colorHex;
+
+    const isOpaque = (fx, fy, x, y) => {
+      if (x < 0 || y < 0 || x >= fw || y >= fh) return false;
+      return srcData[((fy + y) * w + (fx + x)) * 4 + 3] > 100;
+    };
+
+    for (let dir = 0; dir < PLAYER_ROWS; dir++) {
+      for (let col = 0; col < PLAYER_COLS; col++) {
+        const fx = col * fw;
+        const fy = dir * fh;
+        for (let y = 0; y < fh; y++) {
+          for (let x = 0; x < fw; x++) {
+            if (!isOpaque(fx, fy, x, y)) continue;
+            if (
+              !isOpaque(fx, fy, x - 1, y) ||
+              !isOpaque(fx, fy, x + 1, y) ||
+              !isOpaque(fx, fy, x, y - 1) ||
+              !isOpaque(fx, fy, x, y + 1)
+            ) {
+              outCtx.fillRect(fx + x, fy + y, 1, 1);
+            }
+          }
+        }
+      }
+    }
+
+    const tex = this._toTexture(outCanvas, 1 / PLAYER_COLS, 1 / PLAYER_ROWS);
+    this.textures.set(key, tex);
+    return tex;
+  }
+
   _drawPlayerFrame(ctx, ox, oy, dir, col) {
     // Determine action & sub-frame
     let action = 'idle';
