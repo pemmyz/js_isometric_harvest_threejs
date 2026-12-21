@@ -164,8 +164,43 @@ mb1Btn.addEventListener('click', (e) => {
   player.triggerWorldButtonClick(camera);
 });
 
+let wakeLock = null;
+
+async function requestWakeLock() {
+  if (!('wakeLock' in navigator) || wakeLock || document.visibilityState !== 'visible') return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => {
+      wakeLock = null;
+    });
+  } catch {
+    // Blocked by battery saver, low battery, or permissions policy
+    wakeLock = null;
+  }
+}
+
+async function releaseWakeLock() {
+  if (!wakeLock) return;
+  const lock = wakeLock;
+  wakeLock = null;
+  try {
+    await lock.release();
+  } catch {
+    // Already released
+  }
+}
+
 document.addEventListener('fullscreenchange', () => {
-  document.body.classList.toggle('is-fullscreen', !!document.fullscreenElement);
+  const isFs = !!document.fullscreenElement;
+  document.body.classList.toggle('is-fullscreen', isFs);
+  if (isFs) requestWakeLock();
+  else releaseWakeLock();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && document.fullscreenElement) {
+    requestWakeLock();
+  }
 });
 
 // 3. PeerJS Online Co-op Bindings
