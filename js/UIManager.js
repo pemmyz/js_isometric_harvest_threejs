@@ -556,7 +556,7 @@ export class UIManager {
     document.getElementById('day-text').textContent = `Day ${s.day}`;
     document.getElementById('time-text').textContent = s.getFormattedTime();
     document.getElementById('weather-text').textContent =
-      season.id === 'winter' ? 'Frosty' : 'Clear';
+      season.id === 'winter' ? 'Frosty' : s.isRaining ? '🌧️ Rain' : 'Clear';
 
     const sel = s.getSelectedItem();
     const waterWrap = document.getElementById('water-gauge-wrap');

@@ -536,6 +536,34 @@ export class WorldState {
     }
   }
 
+  waterAllFarmTiles(onTileWatered) {
+    let count = 0;
+    for (const tile of this.tiles) {
+      if (tile.isPond || tile.isCabin || tile.isShippingBin) continue;
+      if (tile.crop && (tile.crop.fullyGrown || tile.crop.stage >= 4)) continue;
+
+      const needsWater =
+        tile.state === TILE_STATE.HOED ||
+        tile.state === TILE_STATE.HARVESTED ||
+        tile.state === TILE_STATE.PLANTED ||
+        tile.state === TILE_STATE.GROWING ||
+        Boolean(tile.crop && !tile.crop.wateredToday && tile.state !== TILE_STATE.WATERED);
+
+      if (!needsWater) continue;
+
+      tile.state = TILE_STATE.WATERED;
+      if (tile.crop) {
+        tile.crop.wateredToday = true;
+        if (tile.crop.sproutTimer === undefined) {
+          tile.crop.sproutTimer = 0;
+        }
+      }
+      count++;
+      if (onTileWatered) onTileWatered(tile);
+    }
+    return count;
+  }
+
   /* ========================================================================
      PeerJS P2P Co-op Snapshot & Incremental Tile Sync
      ======================================================================== */

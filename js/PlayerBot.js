@@ -14,7 +14,7 @@ export class PlayerBot {
     this.actions = actions;
 
     this.settings = { ...DEFAULT_BOT_SETTINGS };
-    this.origin = null;
+    this.center = null; // Exact starting tile; bot clears an expanding circle around it
     this.returnPos = null; // Saved spot to return to after refilling water at the pond
     this.actionCooldown = 0;
     this.status = 'Off';
@@ -36,7 +36,7 @@ export class PlayerBot {
       this.status = 'Starting...';
       this.ui.toast('Bot Mode ON — runs until you turn it off.', 'good');
     } else if (!enabled && prevEnabled) {
-      this.origin = null;
+      this.center = null;
       this.returnPos = null;
       this.skipTiles.clear();
       this.player.path = [];
@@ -50,33 +50,30 @@ export class PlayerBot {
   setSettings(settings) {
     this.settings = { ...DEFAULT_BOT_SETTINGS, ...settings };
     this.skipTiles.clear();
-    if (this.player.options.botMode && !this.origin) {
+    if (this.player.options.botMode && !this.center) {
       this.recenter(false);
     }
   }
 
   recenter(showToast = true) {
     const pg = this.player.getGridPos();
-    const size = this.settings.gridSize > 0 ? this.settings.gridSize : 6;
-    const half = Math.floor(size / 2);
-    this.origin = {
-      gx: Math.max(0, Math.min(WORLD_SIZE - size, pg.gx - half)),
-      gz: Math.max(0, Math.min(WORLD_SIZE - size, pg.gz - half)),
-    };
+    this.center = { gx: pg.gx, gz: pg.gz };
     this.returnPos = null;
     this.skipTiles.clear();
     this.player.path = [];
     this.player.moveTarget = null;
     if (showToast) {
-      const label = this.settings.gridSize > 0 ? `${size}×${size}` : 'Full Map';
-      this.ui.toast(`Bot area centered here (${label}).`, 'good');
+      const label = this.settings.gridSize > 0
+        ? `radius ${this.settings.gridSize / 2}`
+        : 'Full Map';
+      this.ui.toast(`Bot circle centered here (${label}).`, 'good');
     }
   }
 
   reset() {
     this.returnPos = null;
     this.skipTiles.clear();
-    if (this.player.options.botMode) this.origin = null;
+    if (this.player.options.botMode) this.center = null;
   }
 
   clearReturnPos() {
@@ -138,6 +135,49 @@ export class PlayerBot {
     return best;
   }
 
+  _canFitItem(itemId) {
+    const def = ITEMS[itemId];
+    if (!def) return false;
+    if (def.type !== 'tool' && this.systems.slots.some((s) => s && s.itemId === itemId)) {
+      return true;
+    }
+    return this.systems.slots.some((s) => !s);
+  }
+
+  findNearestDrop(center, maxRadius, pg, now) {
+    const maxR2 = Number.isFinite(maxRadius) ? maxRadius * maxRadius : Infinity;
+    let bestDrop = null;
+    let bestDist = Infinity;
+
+    for (const drop of this.world.droppedItems) {
+      if (!this._canFitItem(drop.itemId)) continue;
+      const gx = Math.max(0, Math.min(WORLD_SIZE - 1, Math.floor(drop.gx)));
+      const gz = Math.max(0, Math.min(WORLD_SIZE - 1, Math.floor(drop.gz)));
+      const dx = gx - center.gx;
+      const dz = gz - center.gz;
+      if (dx * dx + dz * dz > maxR2) continue;
+
+      const skipKey = `drop_${drop.uid}`;
+      const skipUntil = this.skipTiles.get(skipKey);
+      if (skipUntil && skipUntil > now) continue;
+      if (skipUntil) this.skipTiles.delete(skipKey);
+
+      const d = Math.hypot(drop.gx - pg.gx, drop.gz - pg.gz);
+      if (d < bestDist) {
+        bestDist = d;
+        bestDrop = {
+          gx,
+          gz,
+          dropUid: drop.uid,
+          action: 'collect',
+          label: `Collecting ${ITEMS[drop.itemId]?.name || drop.itemId}`,
+        };
+      }
+    }
+
+    return bestDrop;
+  }
+
   evaluateTile(tile, seedId, now) {
     if (!tile || tile.isCabin || tile.isShippingBin || tile.isPond) return null;
     const skipUntil = this.skipTiles.get(`${tile.gx},${tile.gz}`);
@@ -149,7 +189,7 @@ export class PlayerBot {
     if (cfg.autoHarvest && tile.crop && tile.crop.stage >= 4) {
       return { gx: tile.gx, gz: tile.gz, action: 'harvest', label: 'Harvesting crop' };
     }
-    if (cfg.autoWater && this.actions.isTileWaterable(tile)) {
+    if (cfg.autoWater && !this.systems.isRaining && this.actions.isTileWaterable(tile)) {
       return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'watering_can', label: 'Watering soil' };
     }
     if (cfg.autoPlant && seedId && !tile.crop &&
@@ -178,18 +218,37 @@ export class PlayerBot {
     return null;
   }
 
-  scanArea(minX, minZ, maxX, maxZ, pg, seedId, now) {
+  scanCircle(center, maxRadius, pg, seedId, now) {
+    const bounded = Number.isFinite(maxRadius);
+    const rCeil = bounded ? Math.ceil(maxRadius) : WORLD_SIZE;
+    const minX = Math.max(0, Math.floor(center.gx - rCeil));
+    const maxX = Math.min(WORLD_SIZE - 1, Math.ceil(center.gx + rCeil));
+    const minZ = Math.max(0, Math.floor(center.gz - rCeil));
+    const maxZ = Math.min(WORLD_SIZE - 1, Math.ceil(center.gz + rCeil));
+    const maxR2 = bounded ? maxRadius * maxRadius : Infinity;
+
     let bestTask = null;
-    let bestDist = Infinity;
+    let bestScore = Infinity;
 
     for (let tz = minZ; tz <= maxZ; tz++) {
       for (let tx = minX; tx <= maxX; tx++) {
+        const dx = tx - center.gx;
+        const dz = tz - center.gz;
+        const d2 = dx * dx + dz * dz;
+        if (d2 > maxR2) continue;
+
         const tile = this.world.getTile(tx, tz);
         const task = this.evaluateTile(tile, seedId, now);
         if (!task) continue;
-        const d = Math.hypot(tx - pg.gx, tz - pg.gz);
-        if (d < bestDist) {
-          bestDist = d;
+
+        // Clear concentric circle rings outward from the starting spot;
+        // within the same ring, pick the tile closest to the player.
+        const ring = Math.floor(Math.sqrt(d2));
+        const playerDist = Math.hypot(tx - pg.gx, tz - pg.gz);
+        const score = ring * 1000 + playerDist;
+
+        if (score < bestScore) {
+          bestScore = score;
           bestTask = task;
         }
       }
@@ -202,12 +261,23 @@ export class PlayerBot {
     if (t.isBotReturn) {
       this.returnPos = null;
       const tile = this.world.getTile(t.gx, t.gz);
-      if (t.resumeWater && this.actions.isTileWaterable(tile) && this.systems.waterLevel > 0) {
+      if (t.resumeWater && !this.systems.isRaining && this.actions.isTileWaterable(tile) && this.systems.waterLevel > 0) {
         this.selectTool('watering_can');
         this.player.hoveredTile = { gx: t.gx, gz: t.gz };
         this.actions.performPrimaryAction(true, true);
       }
       this.actionCooldown = 0.08;
+      return;
+    }
+
+    if (t.isBotCollect) {
+      const before = this.world.droppedItems.length;
+      this.player.collectNearbyDrops(1.8);
+      if (t.dropUid !== undefined && this.world.droppedItems.length === before) {
+        const stillThere = this.world.droppedItems.some((d) => d.uid === t.dropUid);
+        if (stillThere) this.skipTiles.set(`drop_${t.dropUid}`, performance.now() + 10000);
+      }
+      this.actionCooldown = 0.06;
       return;
     }
 
@@ -227,7 +297,7 @@ export class PlayerBot {
 
   update() {
     const p = this.player;
-    if (!this.origin) this.recenter(false);
+    if (!this.center) this.recenter(false);
     if (p.path.length > 0 || p.moveTarget) return;
 
     const now = performance.now();
@@ -238,7 +308,7 @@ export class PlayerBot {
     if (this.returnPos && this.systems.waterLevel > 0) {
       const ret = this.returnPos;
       const targetTile = this.world.getTile(ret.targetGx, ret.targetGz);
-      const canResumeWater = this.actions.isTileWaterable(targetTile);
+      const canResumeWater = !this.systems.isRaining && this.actions.isTileWaterable(targetTile);
       let returnGx = canResumeWater ? ret.targetGx : ret.gx;
       let returnGz = canResumeWater ? ret.targetGz : ret.gz;
       let resumeWater = canResumeWater;
@@ -287,21 +357,24 @@ export class PlayerBot {
     }
 
     const seedId = cfg.autoPlant ? this.findInSeasonSeedId() : null;
+    const maxRadius = cfg.gridSize > 0 ? cfg.gridSize / 2 : Infinity;
 
     let bestTask = null;
 
-    if (cfg.gridSize > 0 && this.origin) {
-      const ox = this.origin.gx;
-      const oz = this.origin.gz;
-      const maxX = Math.min(WORLD_SIZE - 1, ox + cfg.gridSize - 1);
-      const maxZ = Math.min(WORLD_SIZE - 1, oz + cfg.gridSize - 1);
-      bestTask = this.scanArea(ox, oz, maxX, maxZ, pg, seedId, now);
+    if (cfg.autoCollect) {
+      bestTask = this.findNearestDrop(this.center, maxRadius, pg, now);
+    }
+    if (!bestTask) {
+      bestTask = this.scanCircle(this.center, maxRadius, pg, seedId, now);
+    }
 
-      if (!bestTask && cfg.continuousMode) {
-        bestTask = this.scanArea(0, 0, WORLD_SIZE - 1, WORLD_SIZE - 1, pg, seedId, now);
+    if (!bestTask && cfg.continuousMode && Number.isFinite(maxRadius)) {
+      if (cfg.autoCollect) {
+        bestTask = this.findNearestDrop(this.center, Infinity, pg, now);
       }
-    } else {
-      bestTask = this.scanArea(0, 0, WORLD_SIZE - 1, WORLD_SIZE - 1, pg, seedId, now);
+      if (!bestTask) {
+        bestTask = this.scanCircle(this.center, Infinity, pg, seedId, now);
+      }
     }
 
     if (!bestTask) {
@@ -347,20 +420,26 @@ export class PlayerBot {
     const targetWorld = this.sceneWorld.gridToWorld(bestTask.gx, bestTask.gz);
     const distWorld = Math.hypot(targetWorld.x - p.wx, targetWorld.z - p.wz);
 
-    if (distWorld <= 2.1) {
+    if (distWorld <= (bestTask.action === 'collect' ? 1.5 : 2.1)) {
       p.hoveredTile = { gx: bestTask.gx, gz: bestTask.gz };
       this.executeArrival({
         gx: bestTask.gx,
         gz: bestTask.gz,
         botAction: bestTask.action,
         botTool: bestTask.tool,
+        isBotCollect: bestTask.action === 'collect',
+        dropUid: bestTask.dropUid,
       });
     } else {
       const path = this.world.findPathAStar(pg.gx, pg.gz, bestTask.gx, bestTask.gz, true);
       if (path && path.length > 0) {
         p.path = path;
       } else {
-        this.skipTile(bestTask.gx, bestTask.gz, 10000);
+        if (bestTask.action === 'collect' && bestTask.dropUid !== undefined) {
+          this.skipTiles.set(`drop_${bestTask.dropUid}`, now + 10000);
+        } else {
+          this.skipTile(bestTask.gx, bestTask.gz, 10000);
+        }
         p.path = [];
         this.actionCooldown = 0.15;
         return;
@@ -372,6 +451,8 @@ export class PlayerBot {
         gz: bestTask.gz,
         interactOnArrive: true,
         isBotTask: true,
+        isBotCollect: bestTask.action === 'collect',
+        dropUid: bestTask.dropUid,
         botAction: bestTask.action,
         botTool: bestTask.tool,
         stuckTimer: 0,

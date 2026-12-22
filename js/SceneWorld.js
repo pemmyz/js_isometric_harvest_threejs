@@ -18,6 +18,7 @@ export class SceneWorld {
     this.options = { ...DEFAULT_OPTIONS, ...options };
 
     this.currentSeasonId = 'spring';
+    this.isRaining = false;
 
     // Shared geometries/materials cache
     this.tileGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -85,6 +86,10 @@ export class SceneWorld {
     this.chimneyTimer = 0;
 
     this.onTreeFallComplete = null;
+  }
+
+  setRaining(active) {
+    this.isRaining = Boolean(active);
   }
 
   init() {
@@ -1163,6 +1168,14 @@ export class SceneWorld {
       bgHex = 0x0b121c;
     }
 
+    if (this.isRaining && seasonId !== 'winter') {
+      sunColor = 0x9ab2cc;
+      sunIntensity *= 0.68;
+      hemiSky = 0x6f8499;
+      hemiIntensity *= 0.8;
+      bgHex = 0x1b2630;
+    }
+
     this.sunLight.color.setHex(sunColor);
     this.sunLight.intensity = sunIntensity;
     this.hemiLight.color.setHex(hemiSky);
@@ -1362,6 +1375,27 @@ export class SceneWorld {
         last.gravity = 0.35;
         last.vy = -0.7;
         last.life = 2.2;
+      }
+    }
+
+    if (this.isRaining && this.currentSeasonId !== 'winter') {
+      const dropsPerFrame = this.options.particleLimitOpt ? 2 : 5;
+      const spread = this.options.particleLimitOpt ? 13 : 20;
+      for (let i = 0; i < dropsPerFrame; i++) {
+        if (this.options.particleLimitOpt && this.particles.length >= 55) break;
+        const rx = playerWx + (Math.random() - 0.5) * spread;
+        const rz = playerWz + (Math.random() - 0.5) * spread;
+        const g = this.worldToGrid(rx, rz);
+        this.spawnParticles(g.gx, g.gz, 0x7bc8ff, 1, 0.25, 5.2);
+        const last = this.particles[this.particles.length - 1];
+        if (last) {
+          last.mesh.scale.set(0.035, 0.36, 0.035);
+          last.vx = -0.35;
+          last.vz = 0.2;
+          last.vy = -12.5;
+          last.gravity = 0;
+          last.life = 0.45;
+        }
       }
     }
   }

@@ -734,7 +734,7 @@ export class PlayerController {
     this.animTime += dt;
     this.sceneWorld.updatePlayerVisual(this.wx, this.wz, this.dir, this.animName, this.animTime);
 
-    this._collectNearbyDrops();
+    this.collectNearbyDrops();
     this._updateContextPrompt();
   }
 
@@ -898,13 +898,13 @@ export class PlayerController {
     return true;
   }
 
-  _collectNearbyDrops() {
+  collectNearbyDrops(radius = 0.85) {
     let changed = false;
     for (let i = this.world.droppedItems.length - 1; i >= 0; i--) {
       const drop = this.world.droppedItems[i];
       const wp = this.sceneWorld.gridToWorld(drop.gx, drop.gz);
       const dist = Math.hypot(wp.x - this.wx, wp.z - this.wz);
-      if (dist < 0.85) {
+      if (dist < radius) {
         const added = this.systems.addItem(drop.itemId, drop.qty);
         if (added > 0) {
           this.audio.play('pickup');

@@ -32,6 +32,8 @@ export class GameSystems {
     this.playtimeSeconds = 0;
     this.totalDaysPassed = 0;
     this._secAccum = 0;
+    this.isRaining = false;
+    this._weatherCheckTimer = 0;
 
     this.backpackLevel = 5;
     this.slots = new Array(TOTAL_BAG_SLOTS).fill(null);
@@ -69,6 +71,7 @@ export class GameSystems {
       minutesOfDay: this.minutesOfDay,
       playtimeSeconds: this.playtimeSeconds,
       totalDaysPassed: this.totalDaysPassed,
+      isRaining: this.isRaining,
       backpackLevel: this.backpackLevel,
       slots: this.slots,
       selectedQuickIdx: this.selectedQuickIdx,
@@ -91,6 +94,8 @@ export class GameSystems {
     this.minutesOfDay = data.minutesOfDay ?? DAY_START_MIN;
     this.playtimeSeconds = data.playtimeSeconds ?? 0;
     this.totalDaysPassed = data.totalDaysPassed ?? 0;
+    this.isRaining = Boolean(data.isRaining);
+    this._weatherCheckTimer = 0;
     this.backpackLevel = 5;
     this.slots = Array.isArray(data.slots) ? data.slots.slice(0, TOTAL_BAG_SLOTS) : [];
     while (this.slots.length < TOTAL_BAG_SLOTS) {
@@ -127,6 +132,43 @@ export class GameSystems {
     }
   }
 
+  rollDailyWeather(season) {
+    if (!season || season.id === 'winter') {
+      this.isRaining = false;
+      return false;
+    }
+    const chance = season.id === 'autumn' ? 0.35 : season.id === 'spring' ? 0.3 : 0.18;
+    this.isRaining = Math.random() < chance;
+    this._weatherCheckTimer = 0;
+    return this.isRaining;
+  }
+
+  updateWeather(dt, season, onChange) {
+    if (!season || season.id === 'winter') {
+      if (this.isRaining) {
+        this.isRaining = false;
+        if (onChange) onChange(false);
+      }
+      return;
+    }
+
+    this._weatherCheckTimer += dt;
+    if (this._weatherCheckTimer < 45) return;
+    this._weatherCheckTimer = 0;
+
+    const prev = this.isRaining;
+    if (this.isRaining) {
+      if (Math.random() < 0.4) this.isRaining = false;
+    } else {
+      const startChance = season.id === 'autumn' ? 0.22 : season.id === 'spring' ? 0.18 : 0.1;
+      if (Math.random() < startChance) this.isRaining = true;
+    }
+
+    if (this.isRaining !== prev && onChange) {
+      onChange(this.isRaining);
+    }
+  }
+
   sleepAndAdvanceDay(fainted = false) {
     const prevSeason = this.seasonIdx;
     this.day += 1;
@@ -155,8 +197,11 @@ export class GameSystems {
       this.hp = this.maxHp;
     }
 
+    const isRaining = this.rollDailyWeather(season);
+    const rainWatered = isRaining ? this.world.waterAllFarmTiles() : 0;
+
     this.world.saveToStorage(this.exportState());
-    return { seasonChanged, season, planted, watered, grown, mature, totalMature };
+    return { seasonChanged, season, planted, watered, grown, mature, totalMature, isRaining, rainWatered };
   }
 
   hasEnergy(amount) {

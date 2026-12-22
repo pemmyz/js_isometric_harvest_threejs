@@ -439,6 +439,7 @@ net.on('sleep_advance', (msg) => {
   systems.day = msg.day ?? systems.day;
   systems.seasonIdx = msg.seasonIdx ?? systems.seasonIdx;
   systems.minutesOfDay = msg.minutesOfDay ?? systems.minutesOfDay;
+  if (typeof msg.isRaining === 'boolean') systems.isRaining = msg.isRaining;
   systems.energy = systems.maxEnergy;
   systems.hp = systems.maxHp;
   sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id);
@@ -577,6 +578,7 @@ function handleSleep(fainted = false) {
       day: systems.day,
       seasonIdx: systems.seasonIdx,
       minutesOfDay: systems.minutesOfDay,
+      isRaining: systems.isRaining,
     });
   }
 
@@ -584,6 +586,11 @@ function handleSleep(fainted = false) {
     ui.toast(`Passed out past midnight! Woke up on ${res.season.name} Day ${systems.day}.`, 'warn');
   } else if (res.seasonChanged) {
     ui.toast(`A new season has arrived: ${res.season.icon} ${res.season.name}!`, 'good');
+  } else if (res.isRaining) {
+    ui.toast(
+      `🌧️ Rainy morning! ${res.rainWatered} tile(s) watered • ${res.planted} planted • ${res.grown} grew • ${res.mature} newly ripe.`,
+      'good'
+    );
   } else if (res.planted > 0) {
     ui.toast(
       `Good morning! ${res.planted} planted • ${res.watered} watered • ${res.grown} grew • ${res.mature} newly ripe (${res.totalMature} ready).`,
@@ -771,6 +778,7 @@ let hudTick = 0;
 let fpsFrames = 0;
 let fpsTimer = 0;
 let netSyncTimer = 0;
+let rainWaterTimer = 0;
 
 renderer.setAnimationLoop(() => {
   timer.update();
@@ -808,7 +816,44 @@ renderer.setAnimationLoop(() => {
     if (!modalsOpen) {
       systems.playtimeSeconds += dt;
       systems.updateTime(dt, () => handleSleep(true));
-      worldState.updateWateredSeeds(dt, systems.getCurrentSeason().id, (tile) => {
+
+      const season = systems.getCurrentSeason();
+      systems.updateWeather(dt, season, (raining) => {
+        if (raining) {
+          const watered = worldState.waterAllFarmTiles((tile) => {
+            sceneWorld.paintTile(tile);
+            if (net.connected) {
+              net.sendWorldEvent({
+                kind: 'tile_update',
+                tile: worldState.exportTile(tile),
+              });
+            }
+          });
+          ui.toast(`🌧️ It started raining! ${watered > 0 ? `${watered} field(s) watered.` : 'Your fields will be watered.'}`, 'good');
+        } else {
+          ui.toast('☀️ The rain has cleared.');
+        }
+        ui.refreshHUD();
+      });
+
+      sceneWorld.setRaining(systems.isRaining && season.id !== 'winter');
+      if (systems.isRaining && season.id !== 'winter') {
+        rainWaterTimer += dt;
+        if (rainWaterTimer >= 1.5) {
+          rainWaterTimer = 0;
+          worldState.waterAllFarmTiles((tile) => {
+            sceneWorld.paintTile(tile);
+            if (net.connected) {
+              net.sendWorldEvent({
+                kind: 'tile_update',
+                tile: worldState.exportTile(tile),
+              });
+            }
+          });
+        }
+      }
+
+      worldState.updateWateredSeeds(dt, season.id, (tile) => {
         sceneWorld.syncTileObject(tile);
         sceneWorld.spawnParticles(tile.gx, tile.gz, 0x6ed15c, 4, 1.2, 0.2);
         if (net.connected) {
@@ -818,7 +863,7 @@ renderer.setAnimationLoop(() => {
           });
         }
       });
-      audio.updateAmbience(dt, systems.minutesOfDay / 60, systems.getCurrentSeason().id);
+      audio.updateAmbience(dt, systems.minutesOfDay / 60, season.id);
     }
 
     hudTick += dt;
