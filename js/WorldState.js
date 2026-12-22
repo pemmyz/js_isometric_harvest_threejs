@@ -285,53 +285,95 @@ export class WorldState {
     return true;
   }
 
-  findPathAStar(startGx, startGz, goalGx, goalGz, allowAdjacentGoal = false, maxNodes = 1800) {
+  findPathAStar(
+    startGx,
+    startGz,
+    goalGx,
+    goalGz,
+    allowAdjacentGoal = false,
+    maxNodes = this.size * this.size,
+    isPassableFn = null,
+    stepCostFn = null
+  ) {
     if (!this.inBounds(startGx, startGz) || !this.inBounds(goalGx, goalGz)) return null;
 
-    let targetGx = goalGx;
-    let targetGz = goalGz;
+    const passable = isPassableFn || ((x, z) => this.isWalkable(x, z));
+    const goalTilePassable = passable(goalGx, goalGz);
+    const goalIsAnyAdjacent = !goalTilePassable && allowAdjacentGoal;
+    if (!goalTilePassable && !allowAdjacentGoal) return null;
 
-    if (!this.isWalkable(targetGx, targetGz)) {
-      if (!allowAdjacentGoal) return null;
-      let best = null;
-      let bestDist = Infinity;
-      for (let dz = -1; dz <= 1; dz++) {
+    if (goalIsAnyAdjacent) {
+      let hasAnyNeighbor = false;
+      for (let dz = -1; dz <= 1 && !hasAnyNeighbor; dz++) {
         for (let dx = -1; dx <= 1; dx++) {
           if (dx === 0 && dz === 0) continue;
-          const nx = targetGx + dx;
-          const nz = targetGz + dz;
-          if (!this.isWalkable(nx, nz)) continue;
-          const d = Math.hypot(nx - startGx, nz - startGz);
-          if (d < bestDist) {
-            bestDist = d;
-            best = { gx: nx, gz: nz };
+          if (passable(goalGx + dx, goalGz + dz)) {
+            hasAnyNeighbor = true;
+            break;
           }
         }
       }
-      if (!best) return null;
-      targetGx = best.gx;
-      targetGz = best.gz;
+      if (!hasAnyNeighbor) return null;
     }
 
-    if (startGx === targetGx && startGz === targetGz) return [];
+    const isGoal = (x, z) =>
+      goalIsAnyAdjacent
+        ? (Math.abs(x - goalGx) <= 1 && Math.abs(z - goalGz) <= 1 && (x !== goalGx || z !== goalGz))
+        : (x === goalGx && z === goalGz);
+
+    if (isGoal(startGx, startGz)) return [];
 
     const size = this.size;
     const key = (x, z) => z * size + x;
     const startKey = key(startGx, startGz);
-    const goalKey = key(targetGx, targetGz);
 
-    const open = [startKey];
-    const inOpen = new Uint8Array(size * size);
+    const open = [];
     const closed = new Uint8Array(size * size);
     const cameFrom = new Int32Array(size * size).fill(-1);
     const gScore = new Float32Array(size * size).fill(Infinity);
     const fScore = new Float32Array(size * size).fill(Infinity);
 
-    const h = (x, z) => Math.hypot(targetGx - x, targetGz - z);
+    const heapPush = (node) => {
+      open.push(node);
+      let i = open.length - 1;
+      while (i > 0) {
+        const parent = (i - 1) >> 1;
+        if (fScore[open[i]] >= fScore[open[parent]]) break;
+        const tmp = open[i];
+        open[i] = open[parent];
+        open[parent] = tmp;
+        i = parent;
+      }
+    };
 
-    inOpen[startKey] = 1;
+    const heapPop = () => {
+      const top = open[0];
+      const last = open.pop();
+      if (open.length > 0) {
+        open[0] = last;
+        let i = 0;
+        const n = open.length;
+        while (true) {
+          const left = (i << 1) + 1;
+          const right = left + 1;
+          let smallest = i;
+          if (left < n && fScore[open[left]] < fScore[open[smallest]]) smallest = left;
+          if (right < n && fScore[open[right]] < fScore[open[smallest]]) smallest = right;
+          if (smallest === i) break;
+          const tmp = open[i];
+          open[i] = open[smallest];
+          open[smallest] = tmp;
+          i = smallest;
+        }
+      }
+      return top;
+    };
+
+    const h = (x, z) => Math.hypot(goalGx - x, goalGz - z);
+
     gScore[startKey] = 0;
     fScore[startKey] = h(startGx, startGz);
+    heapPush(startKey);
 
     const dirs = [
       [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
@@ -340,17 +382,13 @@ export class WorldState {
 
     let visited = 0;
     while (open.length > 0 && visited < maxNodes) {
-      let bestIdx = 0;
-      for (let i = 1; i < open.length; i++) {
-        if (fScore[open[i]] < fScore[open[bestIdx]]) bestIdx = i;
-      }
+      const current = heapPop();
+      if (closed[current]) continue;
 
-      const current = open[bestIdx];
-      open[bestIdx] = open[open.length - 1];
-      open.pop();
-      inOpen[current] = 0;
+      const cx = current % size;
+      const cz = Math.floor(current / size);
 
-      if (current === goalKey) {
+      if (isGoal(cx, cz)) {
         const path = [];
         let cur = current;
         while (cur !== startKey && cur !== -1) {
@@ -364,30 +402,25 @@ export class WorldState {
       closed[current] = 1;
       visited++;
 
-      const cx = current % size;
-      const cz = Math.floor(current / size);
-
-      for (const [dx, dz, cost] of dirs) {
+      for (const [dx, dz, baseCost] of dirs) {
         const nx = cx + dx;
         const nz = cz + dz;
-        if (!this.isWalkable(nx, nz)) continue;
+        if (!passable(nx, nz)) continue;
 
         if (dx !== 0 && dz !== 0) {
-          if (!this.isWalkable(cx + dx, cz) || !this.isWalkable(cx, cz + dz)) continue;
+          if (!passable(cx + dx, cz) || !passable(cx, cz + dz)) continue;
         }
 
         const nKey = key(nx, nz);
         if (closed[nKey]) continue;
 
-        const tentativeG = gScore[current] + cost;
+        const extra = stepCostFn ? stepCostFn(nx, nz) : 0;
+        const tentativeG = gScore[current] + baseCost + extra;
         if (tentativeG < gScore[nKey]) {
           cameFrom[nKey] = current;
           gScore[nKey] = tentativeG;
           fScore[nKey] = tentativeG + h(nx, nz);
-          if (!inOpen[nKey]) {
-            open.push(nKey);
-            inOpen[nKey] = 1;
-          }
+          heapPush(nKey);
         }
       }
     }

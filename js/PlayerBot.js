@@ -121,18 +121,87 @@ export class PlayerBot {
     return null;
   }
 
-  findNearestPondTile(pg) {
-    let best = null;
-    let bestDist = Infinity;
+  _canClearObstacle(tile) {
+    if (!tile || tile.isPond || tile.isCabin || tile.isShippingBin) return false;
+    if (tile.decor && tile.decor.kind === 'fence') return false;
+    if (tile.tree) return true;
+    if (tile.rock) {
+      const reqTier = ROCK_TYPES[tile.rock.type].minTier;
+      return this.systems.toolTiers.pickaxe >= reqTier || Boolean(this.player.options.devFreeMoney);
+    }
+    return Boolean(tile.prop);
+  }
+
+  _findBlockerTask(pg, goalGx, goalGz, labelPrefix = 'Clearing path') {
+    const passable = (x, z) => this.world.isWalkable(x, z) || this._canClearObstacle(this.world.getTile(x, z));
+    const stepCost = (x, z) => (this.world.isWalkable(x, z) ? 0 : 25);
+    const path = this.world.findPathAStar(
+      pg.gx,
+      pg.gz,
+      goalGx,
+      goalGz,
+      true,
+      this.world.size * this.world.size,
+      passable,
+      stepCost
+    );
+    if (!path) return null;
+
+    const blockerNode = path.find((n) => !this.world.isWalkable(n.gx, n.gz));
+    if (!blockerNode) return null;
+
+    const tile = this.world.getTile(blockerNode.gx, blockerNode.gz);
+    if (!tile) return null;
+    if (tile.tree) return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'axe', label: labelPrefix };
+    if (tile.rock) return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'pickaxe', label: labelPrefix };
+    if (tile.prop) return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'axe', label: labelPrefix };
+    return null;
+  }
+
+  findReachablePondRoute(pg, now) {
+    const candidates = [];
     for (const tile of this.world.tiles) {
       if (!tile.isPond) continue;
-      const d = Math.hypot(tile.gx - pg.gx, tile.gz - pg.gz);
-      if (d < bestDist) {
-        bestDist = d;
-        best = tile;
+      // Only consider pond shoreline tiles with at least one non-pond neighbor
+      let isEdge = false;
+      for (let dz = -1; dz <= 1 && !isEdge; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dz === 0) continue;
+          const n = this.world.getTile(tile.gx + dx, tile.gz + dz);
+          if (n && !n.isPond) {
+            isEdge = true;
+            break;
+          }
+        }
+      }
+      if (!isEdge) continue;
+
+      const skipUntil = this.skipTiles.get(`${tile.gx},${tile.gz}`);
+      if (skipUntil && skipUntil > now) continue;
+      if (skipUntil) this.skipTiles.delete(`${tile.gx},${tile.gz}`);
+
+      candidates.push({ tile, dist: Math.hypot(tile.gx - pg.gx, tile.gz - pg.gz) });
+    }
+
+    candidates.sort((a, b) => a.dist - b.dist);
+
+    // 1. Try full-map walkable path to any reachable shoreline pond tile
+    for (const { tile } of candidates) {
+      const path = this.world.findPathAStar(pg.gx, pg.gz, tile.gx, tile.gz, true);
+      if (path) {
+        return { pond: tile, path, blocker: null };
       }
     }
-    return best;
+
+    // 2. No open path — find the minimal obstacle to clear toward the nearest pond shoreline
+    for (const { tile } of candidates) {
+      const blocker = this._findBlockerTask(pg, tile.gx, tile.gz, 'Clearing path to pond');
+      if (blocker) {
+        return { pond: tile, path: null, blocker };
+      }
+    }
+
+    return null;
   }
 
   _canFitItem(itemId) {
@@ -303,6 +372,7 @@ export class PlayerBot {
     const now = performance.now();
     const pg = p.getGridPos();
     const cfg = this.settings;
+    const seedId = cfg.autoPlant ? this.findInSeasonSeedId() : null;
 
     // After refilling water, walk back to where the bot left off before scanning near the pond
     if (this.returnPos && this.systems.waterLevel > 0) {
@@ -327,7 +397,7 @@ export class PlayerBot {
       }
 
       let path = this.world.findPathAStar(pg.gx, pg.gz, returnGx, returnGz, true);
-      if ((!path || path.length === 0) && (returnGx !== ret.gx || returnGz !== ret.gz)) {
+      if (!path && (returnGx !== ret.gx || returnGz !== ret.gz)) {
         returnGx = ret.gx;
         returnGz = ret.gz;
         resumeWater = false;
@@ -352,11 +422,27 @@ export class PlayerBot {
         return;
       }
 
-      // Unreachable return spot — clear so the bot doesn't get stuck
+      if (path && path.length === 0) {
+        this.executeArrival({
+          gx: returnGx,
+          gz: returnGz,
+          isBotReturn: true,
+          resumeWater,
+        });
+        return;
+      }
+
+      // If no open walkable route back exists, chop/mine/clear the blocking obstacle (keeping returnPos)
+      const blocker = this._findBlockerTask(pg, returnGx, returnGz, 'Clearing return path');
+      if (blocker) {
+        this._dispatchTask(blocker, seedId, pg, p, now);
+        return;
+      }
+
+      // Truly unreachable (e.g. walled in by fences/boulders)
       this.returnPos = null;
     }
 
-    const seedId = cfg.autoPlant ? this.findInSeasonSeedId() : null;
     const maxRadius = cfg.gridSize > 0 ? cfg.gridSize / 2 : Infinity;
 
     let bestTask = null;
@@ -383,13 +469,8 @@ export class PlayerBot {
       return;
     }
 
+    let refillPath = null;
     if (bestTask.tool === 'watering_can' && this.systems.waterLevel <= 0) {
-      const pond = this.findNearestPondTile(pg);
-      if (!pond) {
-        this.status = 'Waiting (no pond)';
-        this.actionCooldown = 0.6;
-        return;
-      }
       if (!this.returnPos) {
         this.returnPos = {
           gx: pg.gx,
@@ -398,9 +479,24 @@ export class PlayerBot {
           targetGz: bestTask.gz,
         };
       }
-      bestTask = { gx: pond.gx, gz: pond.gz, action: 'tool', tool: 'watering_can', label: 'Refilling water' };
+      const route = this.findReachablePondRoute(pg, now);
+      if (!route) {
+        this.status = 'Waiting (no path to pond)';
+        this.actionCooldown = 0.6;
+        return;
+      }
+      if (route.blocker) {
+        bestTask = route.blocker;
+      } else {
+        refillPath = route.path;
+        bestTask = { gx: route.pond.gx, gz: route.pond.gz, action: 'tool', tool: 'watering_can', label: 'Refilling water' };
+      }
     }
 
+    this._dispatchTask(bestTask, seedId, pg, p, now, refillPath);
+  }
+
+  _dispatchTask(bestTask, seedId, pg, p, now, precomputedPath = null) {
     if (bestTask.action === 'tool' && bestTask.tool !== seedId && !bestTask.label.includes('Refilling')) {
       const tier = this.systems.toolTiers[bestTask.tool] || 1;
       const cost = TOOL_TIERS[tier]?.energyCost || 3;
@@ -431,9 +527,20 @@ export class PlayerBot {
         dropUid: bestTask.dropUid,
       });
     } else {
-      const path = this.world.findPathAStar(pg.gx, pg.gz, bestTask.gx, bestTask.gz, true);
+      const path = precomputedPath ?? this.world.findPathAStar(pg.gx, pg.gz, bestTask.gx, bestTask.gz, true);
       if (path && path.length > 0) {
         p.path = path;
+      } else if (path && path.length === 0) {
+        p.hoveredTile = { gx: bestTask.gx, gz: bestTask.gz };
+        this.executeArrival({
+          gx: bestTask.gx,
+          gz: bestTask.gz,
+          botAction: bestTask.action,
+          botTool: bestTask.tool,
+          isBotCollect: bestTask.action === 'collect',
+          dropUid: bestTask.dropUid,
+        });
+        return;
       } else {
         if (bestTask.action === 'collect' && bestTask.dropUid !== undefined) {
           this.skipTiles.set(`drop_${bestTask.dropUid}`, now + 10000);
