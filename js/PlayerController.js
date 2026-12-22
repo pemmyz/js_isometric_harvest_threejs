@@ -1,14 +1,13 @@
 import * as THREE from 'three';
 import {
   CROPS,
-  DEFAULT_BOT_SETTINGS,
   ITEMS,
-  ROCK_TYPES,
-  TILE_STATE,
   TOOL_TIERS,
   TREE_TYPES,
   WORLD_SIZE,
 } from './Config.js';
+import { PlayerActions } from './PlayerActions.js';
+import { PlayerBot } from './PlayerBot.js';
 
 export class PlayerController {
   constructor(worldState, sceneWorld, systems, audio, ui) {
@@ -43,13 +42,6 @@ export class PlayerController {
     this.gamepadCursorActive = false;
     this.gamepadCursorEl = document.getElementById('gamepad-cursor');
 
-    // Bot Mode (configurable & stays active until explicitly turned off)
-    this.botSettings = { ...DEFAULT_BOT_SETTINGS };
-    this.botOrigin = null;
-    this.botActionCooldown = 0;
-    this.botStatus = 'Off';
-    this.botSkipTiles = new Map();
-
     // Co-op Player 2 state (used by both local splitscreen and PeerJS online co-op)
     this.onlineMode = false;
     this.onLocalWorldEvent = null;
@@ -78,6 +70,10 @@ export class PlayerController {
     this.lastClickedTile = null;
     this.gamepadActionCooldown = 0;
 
+    // Sub-modules: Actions/Farming & Bot Mode AI
+    this.actions = new PlayerActions(this);
+    this.bot = new PlayerBot(this, this.actions);
+
     // Hook tree fall completion
     this.sceneWorld.onTreeFallComplete = (tile) => {
       const def = TREE_TYPES[tile.tree.type];
@@ -89,9 +85,17 @@ export class PlayerController {
       }
       this.sceneWorld.syncDrops();
       this.systems.addXp(def.xp);
-      this._emitTileUpdate(tile);
-      this._emitDropsSync();
+      this.emitTileUpdate(tile);
+      this.emitDropsSync();
     };
+  }
+
+  get botStatus() {
+    return this.bot.status;
+  }
+
+  set botStatus(value) {
+    this.bot.status = value;
   }
 
   setOnlineMode(enabled) {
@@ -115,7 +119,7 @@ export class PlayerController {
     this.remoteP2.inInterior = Boolean(msg.inInterior);
   }
 
-  _emitTileUpdate(tile) {
+  emitTileUpdate(tile) {
     if (!this.onlineMode || !this.onLocalWorldEvent || !tile) return;
     this.onLocalWorldEvent({
       kind: 'tile_update',
@@ -123,7 +127,7 @@ export class PlayerController {
     });
   }
 
-  _emitDropsSync() {
+  emitDropsSync() {
     if (!this.onlineMode || !this.onLocalWorldEvent) return;
     this.onLocalWorldEvent({
       kind: 'drops_sync',
@@ -135,45 +139,15 @@ export class PlayerController {
     const prevBot = this.options.botMode;
     this.options = { ...options };
     this.systems.options = this.options;
-
-    if (this.options.botMode && !prevBot) {
-      this.recenterBotOrigin(false);
-      this.botStatus = 'Starting...';
-      this.ui.toast('Bot Mode ON — runs until you turn it off.', 'good');
-    } else if (!this.options.botMode && prevBot) {
-      this.botOrigin = null;
-      this.botSkipTiles.clear();
-      this.path = [];
-      this.moveTarget = null;
-      this.botStatus = 'Off';
-      this.sceneWorld.setWalkMarker(0, 0, false);
-      this.ui.toast('Bot Mode OFF.');
-    }
+    this.bot.onModeChange(Boolean(this.options.botMode), Boolean(prevBot));
   }
 
   setBotSettings(settings) {
-    this.botSettings = { ...DEFAULT_BOT_SETTINGS, ...settings };
-    this.botSkipTiles.clear();
-    if (this.options.botMode && !this.botOrigin) {
-      this.recenterBotOrigin(false);
-    }
+    this.bot.setSettings(settings);
   }
 
   recenterBotOrigin(showToast = true) {
-    const pg = this.getGridPos();
-    const size = this.botSettings.gridSize > 0 ? this.botSettings.gridSize : 6;
-    const half = Math.floor(size / 2);
-    this.botOrigin = {
-      gx: Math.max(0, Math.min(WORLD_SIZE - size, pg.gx - half)),
-      gz: Math.max(0, Math.min(WORLD_SIZE - size, pg.gz - half)),
-    };
-    this.botSkipTiles.clear();
-    this.path = [];
-    this.moveTarget = null;
-    if (showToast) {
-      const label = this.botSettings.gridSize > 0 ? `${size}×${size}` : 'Full Map';
-      this.ui.toast(`Bot area centered here (${label}).`, 'good');
-    }
+    this.bot.recenter(showToast);
   }
 
   enterInterior() {
@@ -206,7 +180,7 @@ export class PlayerController {
     this.audio.play('step');
   }
 
-  _interactBed() {
+  interactBed() {
     // Save immediately when clicking/using the bed, and offer Sleep Until Morning
     if (this.ui.onManualSave) this.ui.onManualSave();
     this.ui.openSleepModal();
@@ -250,7 +224,7 @@ export class PlayerController {
       if (dist <= 2.1) {
         this.interiorTarget = null;
         this.sceneWorld.setWalkMarker(0, 0, false);
-        this._interactBed();
+        this.interactBed();
       } else {
         this.interiorTarget = { wx: -1.0, wz: -0.9, onArrive: 'bed', stuckTimer: 0 };
         this.sceneWorld.setWalkMarker(-1.0, -0.9, true);
@@ -281,7 +255,7 @@ export class PlayerController {
 
   triggerMB1AtCursor(camera) {
     if (this.inInterior) {
-      this.performContextAction();
+      this.actions.performContextAction();
       return;
     }
     this.handleTapOrClick(this.mouseNdc.x, this.mouseNdc.y, camera);
@@ -289,7 +263,7 @@ export class PlayerController {
 
   triggerWorldButtonClick(camera) {
     if (this.inInterior) {
-      this.performContextAction();
+      this.actions.performContextAction();
       return;
     }
 
@@ -302,19 +276,19 @@ export class PlayerController {
     const sel = this.systems.getSelectedItem();
     if (sel?.type === 'seed') {
       const pg = this.getGridPos();
-      const hereHasPlantable = this._getSeedPatchCoords(pg.gx, pg.gz, false).some(([tx, tz]) =>
-        this._isSeedTilePlantable(this.world.getTile(tx, tz))
-      );
+      const hereHasPlantable = this.actions
+        .getSeedPatchCoords(pg.gx, pg.gz, false)
+        .some(([tx, tz]) => this.actions.isSeedTilePlantable(this.world.getTile(tx, tz)));
       if (hereHasPlantable) {
         this.lastClickedTile = null;
         this.sceneWorld.setFocusTile(0, 0, false);
-        this._plantSeed(sel, this.world.getTile(pg.gx, pg.gz), false);
+        this.actions.plantSeed(sel, this.world.getTile(pg.gx, pg.gz), false);
         return;
       }
 
-      const center = this._findBestSeedPatchCenter();
+      const center = this.actions.findBestSeedPatchCenter();
       if (!center) {
-        this.performPrimaryAction(false, false);
+        this.actions.performPrimaryAction(false, false);
         return;
       }
       this.lastClickedTile = { gx: center.gx, gz: center.gz };
@@ -332,7 +306,7 @@ export class PlayerController {
     let target = null;
     if (this.lastClickedTile) {
       const lastTile = this.world.getTile(this.lastClickedTile.gx, this.lastClickedTile.gz);
-      if (this._isTileActionable(lastTile)) {
+      if (this.actions.isTileActionable(lastTile)) {
         target = this.lastClickedTile;
       } else {
         this.lastClickedTile = null;
@@ -344,7 +318,7 @@ export class PlayerController {
     if (!target) {
       target = this._findBestButtonTarget();
       if (!target) {
-        this.performPrimaryAction(false, false);
+        this.actions.performPrimaryAction(false, false);
         return;
       }
       this.lastClickedTile = { gx: target.gx, gz: target.gz };
@@ -368,9 +342,9 @@ export class PlayerController {
     const pg = this.getGridPos();
 
     // 1. Tile directly in front of the player if actionable
-    const front = this._getTargetCoords(false);
+    const front = this.getTargetCoords(false);
     const frontTile = this.world.getTile(front.gx, front.gz);
-    if (this._isTileActionable(frontTile)) {
+    if (this.actions.isTileActionable(frontTile)) {
       return front;
     }
 
@@ -385,7 +359,7 @@ export class PlayerController {
         const tx = pg.gx + dx;
         const tz = pg.gz + dz;
         const tile = this.world.getTile(tx, tz);
-        if (!this._isTileActionable(tile)) continue;
+        if (!this.actions.isTileActionable(tile)) continue;
 
         const d = Math.hypot(dx, dz);
         if (d < bestDist) {
@@ -411,8 +385,7 @@ export class PlayerController {
     this.carryingStone = false;
     this.path = [];
     this.moveTarget = null;
-    this.botSkipTiles.clear();
-    if (this.options.botMode) this.botOrigin = null;
+    this.bot.reset();
     this.lastClickedTile = null;
     this.sceneWorld.setFocusTile(0, 0, false);
     this.actionLock = 0;
@@ -434,7 +407,7 @@ export class PlayerController {
     }
   }
 
-  _faceTarget(gx, gz) {
+  faceTarget(gx, gz) {
     const p = this.sceneWorld.gridToWorld(gx, gz);
     const dx = p.x - this.wx;
     const dz = p.z - this.wz;
@@ -468,10 +441,10 @@ export class PlayerController {
     const dist = Math.hypot(pt.x - this.wx, pt.z - this.wz);
     const sel = this.systems.getSelectedItem();
     const actionable = sel?.type === 'seed'
-      ? this._getSeedPatchCoords(g.gx, g.gz, false).some(([tx, tz]) =>
-          this._isSeedTilePlantable(this.world.getTile(tx, tz))
-        )
-      : this._isTileActionable(tile);
+      ? this.actions
+          .getSeedPatchCoords(g.gx, g.gz, false)
+          .some(([tx, tz]) => this.actions.isSeedTilePlantable(this.world.getTile(tx, tz)))
+      : this.actions.isTileActionable(tile);
 
     // Retain focus on the last item/tile directly clicked on the canvas
     if (!isButtonPress && actionable) {
@@ -484,7 +457,7 @@ export class PlayerController {
       this.path = [];
       this.moveTarget = null;
       this.sceneWorld.setWalkMarker(0, 0, false);
-      this.performPrimaryAction(true, false);
+      this.actions.performPrimaryAction(true, false);
       return;
     }
 
@@ -506,7 +479,7 @@ export class PlayerController {
     } else if (path && path.length === 0 && actionable) {
       this.path = [];
       this.moveTarget = null;
-      this.performPrimaryAction(true, false);
+      this.actions.performPrimaryAction(true, false);
     } else {
       // Unreachable by A* -> warn, but still attempt to walk in that direction
       this.path = [];
@@ -523,196 +496,32 @@ export class PlayerController {
     }
   }
 
-  _isTileActionable(tile) {
-    if (!tile) return false;
-    if (this.carryingStone) return tile.isPond;
-    if (tile.crop && tile.crop.stage >= 4) return true;
-    if (tile.isCabin || tile.isShippingBin) return true;
-
-    const sel = this.systems.getSelectedItem();
-    if (!sel) return false;
-    if (sel.id === 'stone' && tile.isPond) return true;
-    if (sel.id === 'watering_can') {
-      return tile.isPond || this._isTileWaterable(tile);
-    }
-    if (sel.id === 'axe') return !!(tile.tree || tile.prop || tile.decor);
-    if (sel.id === 'pickaxe') return !!tile.rock;
-    if (sel.id === 'hoe') {
-      return (
-        !tile.isPond &&
-        !tile.isCabin &&
-        !tile.isShippingBin &&
-        !tile.tree &&
-        !tile.rock &&
-        !tile.crop &&
-        !tile.decor &&
-        (tile.state === TILE_STATE.UNTOUCHED ||
-          tile.state === TILE_STATE.CLEARED ||
-          tile.state === TILE_STATE.HARVESTED)
-      );
-    }
-    if (sel.type === 'seed') {
-      return this._isSeedTilePlantable(tile);
-    }
-    if (sel.type === 'sapling' || sel.type === 'decor') {
-      return (
-        !tile.isPond &&
-        !tile.isCabin &&
-        !tile.isShippingBin &&
-        !tile.tree &&
-        !tile.rock &&
-        !tile.crop &&
-        !tile.decor
-      );
-    }
-    return false;
+  performContextAction() {
+    this.actions.performContextAction();
   }
 
-  _isSeedTilePlantable(tile) {
-    return !!(
-      tile &&
-      !tile.crop &&
-      (tile.state === TILE_STATE.HOED ||
-        tile.state === TILE_STATE.HARVESTED ||
-        tile.state === TILE_STATE.WATERED)
-    );
+  performPrimaryAction(useMouse = true, isBotAction = false) {
+    this.actions.performPrimaryAction(useMouse, isBotAction);
   }
 
-  _isTileWaterable(tile) {
-    if (!tile || tile.isPond || tile.isCabin || tile.isShippingBin) return false;
-    if (tile.crop && (tile.crop.fullyGrown || tile.crop.stage >= 4)) return false;
-    return (
-      tile.state === TILE_STATE.HOED ||
-      tile.state === TILE_STATE.HARVESTED ||
-      tile.state === TILE_STATE.PLANTED ||
-      tile.state === TILE_STATE.GROWING ||
-      Boolean(tile.crop && !tile.crop.wateredToday && tile.state !== TILE_STATE.WATERED)
-    );
-  }
-
-  _getPlantGridSize(isBotAction = false) {
-    if (isBotAction) {
-      const s = Number(this.botSettings?.plantGridSize);
-      return s === 1 || s === 3 || s === 6 ? s : 3;
-    }
-    return 3;
-  }
-
-  _getWaterGridSize(isBotAction = false) {
-    if (isBotAction) {
-      const s = Number(this.botSettings?.waterGridSize);
-      return s === 1 || s === 3 || s === 6 ? s : 3;
-    }
-    return 3;
-  }
-
-  _getPatchCoords(centerGx, centerGz, size, predicate) {
-    let candidates;
-    if (size <= 1) {
-      candidates = [[0, 0, 0, 0]];
-    } else if (size % 2 === 1) {
-      const half = Math.floor(size / 2);
-      candidates = [[-half, half, -half, half]];
-    } else {
-      const a = size / 2 - 1;
-      const b = size / 2;
-      candidates = [
-        [-a, b, -a, b],
-        [-b, a, -a, b],
-        [-a, b, -b, a],
-        [-b, a, -b, a],
-      ];
-    }
-
-    let bestCoords = null;
-    let bestCount = -1;
-
-    for (const [minX, maxX, minZ, maxZ] of candidates) {
-      const coords = [];
-      let count = 0;
-      for (let dz = minZ; dz <= maxZ; dz++) {
-        for (let dx = minX; dx <= maxX; dx++) {
-          const tx = centerGx + dx;
-          const tz = centerGz + dz;
-          if (!this.world.inBounds(tx, tz)) continue;
-          coords.push([tx, tz]);
-          if (predicate && predicate(this.world.getTile(tx, tz))) count++;
-        }
-      }
-      if (count > bestCount) {
-        bestCount = count;
-        bestCoords = coords;
-      }
-    }
-
-    return bestCoords || [];
-  }
-
-  _getSeedPatchCoords(centerGx, centerGz, isBotAction = false) {
-    const size = this._getPlantGridSize(isBotAction);
-    return this._getPatchCoords(centerGx, centerGz, size, (t) => this._isSeedTilePlantable(t));
-  }
-
-  _getWaterPatchCoords(centerGx, centerGz, isBotAction = false) {
-    const size = this._getWaterGridSize(isBotAction);
-    return this._getPatchCoords(centerGx, centerGz, size, (t) => this._isTileWaterable(t));
-  }
-
-  _findBestSeedPatchCenter() {
+  getTargetCoords(useMouse) {
     const pg = this.getGridPos();
-    const hasPlantable = (gx, gz) =>
-      this._getSeedPatchCoords(gx, gz, false).some(([tx, tz]) =>
-        this._isSeedTilePlantable(this.world.getTile(tx, tz))
-      );
-
-    // If the player is already in/near a plantable patch, drop centered on the player
-    if (hasPlantable(pg.gx, pg.gz)) return pg;
-
-    // Otherwise walk to the tile whose patch has the most plantable tiles
-    let best = null;
-    let bestCount = 0;
-    let bestDist = Infinity;
-    const radius = 5;
-
-    for (let dz = -radius; dz <= radius; dz++) {
-      for (let dx = -radius; dx <= radius; dx++) {
-        const tx = pg.gx + dx;
-        const tz = pg.gz + dz;
-        if (!this.world.inBounds(tx, tz)) continue;
-        let count = 0;
-        for (const [cx, cz] of this._getSeedPatchCoords(tx, tz, false)) {
-          if (this._isSeedTilePlantable(this.world.getTile(cx, cz))) count++;
-        }
-        if (count === 0) continue;
-        const d = Math.hypot(dx, dz);
-        if (count > bestCount || (count === bestCount && d < bestDist)) {
-          bestCount = count;
-          bestDist = d;
-          best = { gx: tx, gz: tz };
-        }
+    if (useMouse && this.hoveredTile) {
+      const wp = this.sceneWorld.gridToWorld(this.hoveredTile.gx, this.hoveredTile.gz);
+      if (Math.hypot(wp.x - this.wx, wp.z - this.wz) <= 2.35) {
+        return this.hoveredTile;
       }
     }
-    return best;
-  }
-
-  _executeBotArrival(t) {
-    if (t.botAction === 'harvest') {
-      this._harvestTile(this.world.getTile(t.gx, t.gz));
-    } else if (
-      ITEMS[t.botTool]?.type === 'seed' &&
-      this.systems.getItemCount(t.botTool) <= 0 &&
-      this.options?.devUnlimitedSeeds
-    ) {
-      this._plantSeed(ITEMS[t.botTool], this.world.getTile(t.gx, t.gz), true);
-    } else {
-      this.performPrimaryAction(true, true);
-    }
-    this.botActionCooldown = 0.08;
+    const [fx, fz] = this._getFrontOffset();
+    const tx = pg.gx + Math.sign(fx);
+    const tz = pg.gz + Math.sign(fz);
+    if (this.world.inBounds(tx, tz)) return { gx: tx, gz: tz };
+    return pg;
   }
 
   update(dt, elapsed, camera, modalsOpen) {
     if (this.gamepadActionCooldown > 0) this.gamepadActionCooldown -= dt;
-    if (this.botActionCooldown > 0) this.botActionCooldown -= dt;
+    this.bot.tickCooldown(dt);
 
     if (modalsOpen) {
       this.animTime += dt;
@@ -749,7 +558,7 @@ export class PlayerController {
 
     // Handle Cozy Cabin Interior separately
     if (this.inInterior) {
-      if (this.options.botMode) this.botStatus = 'Paused (inside cabin)';
+      if (this.options.botMode) this.bot.status = 'Paused (inside cabin)';
       this._updateInterior(dt);
       this.sceneWorld.updatePlayer2Visual(false);
       return;
@@ -763,7 +572,7 @@ export class PlayerController {
         ft.tree || ft.rock || ft.crop || ft.prop || ft.decor ||
         ft.isPond || ft.isCabin || ft.isShippingBin
       );
-      if (!ft || (!hasObject && !this._isTileActionable(ft))) {
+      if (!ft || (!hasObject && !this.actions.isTileActionable(ft))) {
         this.lastClickedTile = null;
         this.sceneWorld.setFocusTile(0, 0, false);
       }
@@ -786,9 +595,8 @@ export class PlayerController {
     }
 
     // Automated Bot Mode (stays ON until explicitly turned off)
-    if (this.options.botMode && this.botActionCooldown <= 0) {
-      if (!this.botOrigin) this.recenterBotOrigin(false);
-      this._updateBotMode();
+    if (this.options.botMode && this.bot.actionCooldown <= 0) {
+      this.bot.update();
     }
 
     const useArrowsForP1 = !this.options.coopMode || this.onlineMode;
@@ -809,6 +617,7 @@ export class PlayerController {
     if (len > 0.01) {
       this.path = [];
       this.moveTarget = null;
+      this.bot.clearReturnPos();
       this.sceneWorld.setWalkMarker(0, 0, false);
     } else if (this.path.length > 0) {
       const nextNode = this.path[0];
@@ -825,9 +634,9 @@ export class PlayerController {
           this.sceneWorld.setWalkMarker(0, 0, false);
           this.hoveredTile = { gx: t.gx, gz: t.gz };
           if (t.isBotTask) {
-            this._executeBotArrival(t);
+            this.bot.executeArrival(t);
           } else {
-            this.performPrimaryAction(true, false);
+            this.actions.performPrimaryAction(true, false);
           }
           return;
         }
@@ -850,9 +659,9 @@ export class PlayerController {
         this.sceneWorld.setWalkMarker(0, 0, false);
         this.hoveredTile = { gx: t.gx, gz: t.gz };
         if (t.isBotTask) {
-          this._executeBotArrival(t);
+          this.bot.executeArrival(t);
         } else {
-          this.performPrimaryAction(true, false);
+          this.actions.performPrimaryAction(true, false);
         }
         return;
       }
@@ -889,10 +698,7 @@ export class PlayerController {
             this.moveTarget.stuckTimer = (this.moveTarget.stuckTimer || 0) + dt;
             if (this.moveTarget.stuckTimer > 0.35) {
               if (this.options.botMode && this.moveTarget.gx !== undefined) {
-                this.botSkipTiles.set(
-                  `${this.moveTarget.gx},${this.moveTarget.gz}`,
-                  performance.now() + 10000
-                );
+                this.bot.skipTile(this.moveTarget.gx, this.moveTarget.gz, 10000);
               }
               this.path = [];
               this.moveTarget = null;
@@ -981,7 +787,7 @@ export class PlayerController {
         this.interiorTarget = null;
         this.sceneWorld.setWalkMarker(0, 0, false);
         if (arriveAction === 'bed') {
-          this._interactBed();
+          this.interactBed();
           return;
         }
         if (arriveAction === 'desk') {
@@ -1076,208 +882,6 @@ export class PlayerController {
     this.sceneWorld.updatePlayer2Visual(true, this.p2.wx, this.p2.wz, this.p2.dir, this.p2.animName, this.p2.animTime);
   }
 
-  _selectTool(toolId) {
-    const idx = this.systems.slots.findIndex((s) => s && s.itemId === toolId);
-    if (idx >= 0) {
-      this.systems.selectedQuickIdx = idx;
-      if (idx < 10) this.ui.refreshQuickbar();
-    }
-  }
-
-  _findInSeasonSeedId() {
-    const seasonId = this.systems.getCurrentSeason().id;
-    let fallbackSeed = null;
-
-    for (const slot of this.systems.slots) {
-      if (!slot) continue;
-      const def = ITEMS[slot.itemId];
-      if (def?.type !== 'seed') continue;
-      const crop = CROPS[def.cropId];
-      if (crop && crop.seasons.includes(seasonId) && seasonId !== 'winter') {
-        return slot.itemId;
-      }
-      if (!fallbackSeed) fallbackSeed = slot.itemId;
-    }
-
-    if (fallbackSeed) return fallbackSeed;
-
-    if (this.options?.devUnlimitedSeeds) {
-      for (const crop of Object.values(CROPS)) {
-        if (crop.seasons.includes(seasonId) && seasonId !== 'winter') {
-          return `seed_${crop.id}`;
-        }
-      }
-      return 'seed_turnip';
-    }
-
-    return null;
-  }
-
-  _findNearestPondTile(pg) {
-    let best = null;
-    let bestDist = Infinity;
-    for (const tile of this.world.tiles) {
-      if (!tile.isPond) continue;
-      const d = Math.hypot(tile.gx - pg.gx, tile.gz - pg.gz);
-      if (d < bestDist) {
-        bestDist = d;
-        best = tile;
-      }
-    }
-    return best;
-  }
-
-  _evaluateBotTile(tile, seedId, now) {
-    if (!tile || tile.isCabin || tile.isShippingBin || tile.isPond) return null;
-    const skipUntil = this.botSkipTiles.get(`${tile.gx},${tile.gz}`);
-    if (skipUntil && skipUntil > now) return null;
-    if (skipUntil) this.botSkipTiles.delete(`${tile.gx},${tile.gz}`);
-
-    const cfg = this.botSettings;
-
-    if (cfg.autoHarvest && tile.crop && tile.crop.stage >= 4) {
-      return { gx: tile.gx, gz: tile.gz, action: 'harvest', label: 'Harvesting crop' };
-    }
-    if (cfg.autoWater && this._isTileWaterable(tile)) {
-      return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'watering_can', label: 'Watering soil' };
-    }
-    if (cfg.autoPlant && seedId && !tile.crop &&
-      (tile.state === TILE_STATE.HOED || tile.state === TILE_STATE.HARVESTED || tile.state === TILE_STATE.WATERED)
-    ) {
-      return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: seedId, label: 'Planting seeds' };
-    }
-    if (cfg.chopTrees && tile.tree) {
-      return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'axe', label: 'Chopping tree' };
-    }
-    if (cfg.mineRocks && tile.rock) {
-      const reqTier = ROCK_TYPES[tile.rock.type].minTier;
-      if (this.systems.toolTiers.pickaxe >= reqTier || this.options.devFreeMoney) {
-        return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'pickaxe', label: 'Mining rock' };
-      }
-    }
-    if (cfg.clearProps && tile.prop) {
-      return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'axe', label: 'Clearing brush' };
-    }
-    if (cfg.tillSoil && !tile.tree && !tile.rock && !tile.crop && !tile.decor &&
-      (tile.state === TILE_STATE.UNTOUCHED || tile.state === TILE_STATE.CLEARED || tile.state === TILE_STATE.HARVESTED)
-    ) {
-      return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'hoe', label: 'Tilling farmland' };
-    }
-
-    return null;
-  }
-
-  _scanBotArea(minX, minZ, maxX, maxZ, pg, seedId, now) {
-    let bestTask = null;
-    let bestDist = Infinity;
-
-    for (let tz = minZ; tz <= maxZ; tz++) {
-      for (let tx = minX; tx <= maxX; tx++) {
-        const tile = this.world.getTile(tx, tz);
-        const task = this._evaluateBotTile(tile, seedId, now);
-        if (!task) continue;
-        const d = Math.hypot(tx - pg.gx, tz - pg.gz);
-        if (d < bestDist) {
-          bestDist = d;
-          bestTask = task;
-        }
-      }
-    }
-
-    return bestTask;
-  }
-
-  _updateBotMode() {
-    if (this.path.length > 0 || this.moveTarget) return;
-
-    const now = performance.now();
-    const pg = this.getGridPos();
-    const cfg = this.botSettings;
-    const seedId = cfg.autoPlant ? this._findInSeasonSeedId() : null;
-
-    let bestTask = null;
-
-    if (cfg.gridSize > 0 && this.botOrigin) {
-      const ox = this.botOrigin.gx;
-      const oz = this.botOrigin.gz;
-      const maxX = Math.min(WORLD_SIZE - 1, ox + cfg.gridSize - 1);
-      const maxZ = Math.min(WORLD_SIZE - 1, oz + cfg.gridSize - 1);
-      bestTask = this._scanBotArea(ox, oz, maxX, maxZ, pg, seedId, now);
-
-      if (!bestTask && cfg.continuousMode) {
-        bestTask = this._scanBotArea(0, 0, WORLD_SIZE - 1, WORLD_SIZE - 1, pg, seedId, now);
-      }
-    } else {
-      bestTask = this._scanBotArea(0, 0, WORLD_SIZE - 1, WORLD_SIZE - 1, pg, seedId, now);
-    }
-
-    if (!bestTask) {
-      this.botStatus = 'Waiting (no tasks)';
-      this.botActionCooldown = 0.6;
-      return;
-    }
-
-    if (bestTask.tool === 'watering_can' && this.systems.waterLevel <= 0) {
-      const pond = this._findNearestPondTile(pg);
-      if (!pond) {
-        this.botStatus = 'Waiting (no pond)';
-        this.botActionCooldown = 0.6;
-        return;
-      }
-      bestTask = { gx: pond.gx, gz: pond.gz, action: 'tool', tool: 'watering_can', label: 'Refilling water' };
-    }
-
-    if (bestTask.action === 'tool' && bestTask.tool !== seedId && !bestTask.label.includes('Refilling')) {
-      const tier = this.systems.toolTiers[bestTask.tool] || 1;
-      const cost = TOOL_TIERS[tier]?.energyCost || 3;
-      if (!this.systems.hasEnergy(cost)) {
-        this.botStatus = 'Low energy — waiting';
-        this.botActionCooldown = 0.6;
-        return;
-      }
-    }
-
-    this.botStatus = `${bestTask.label} (${bestTask.gx},${bestTask.gz})`;
-
-    if (bestTask.action === 'tool') {
-      this._selectTool(bestTask.tool);
-    }
-
-    const targetWorld = this.sceneWorld.gridToWorld(bestTask.gx, bestTask.gz);
-    const distWorld = Math.hypot(targetWorld.x - this.wx, targetWorld.z - this.wz);
-
-    if (distWorld <= 2.1) {
-      this.hoveredTile = { gx: bestTask.gx, gz: bestTask.gz };
-      this._executeBotArrival({
-        gx: bestTask.gx,
-        gz: bestTask.gz,
-        botAction: bestTask.action,
-        botTool: bestTask.tool,
-      });
-    } else {
-      const p = this.world.findPathAStar(pg.gx, pg.gz, bestTask.gx, bestTask.gz, true);
-      if (p && p.length > 0) {
-        this.path = p;
-      } else {
-        this.botSkipTiles.set(`${bestTask.gx},${bestTask.gz}`, now + 10000);
-        this.path = [];
-        this.botActionCooldown = 0.15;
-        return;
-      }
-      this.moveTarget = {
-        wx: targetWorld.x,
-        wz: targetWorld.z,
-        gx: bestTask.gx,
-        gz: bestTask.gz,
-        interactOnArrive: true,
-        isBotTask: true,
-        botAction: bestTask.action,
-        botTool: bestTask.tool,
-        stuckTimer: 0,
-      };
-    }
-  }
-
   _canStandAt(wx, wz) {
     const r = 0.26;
     const checks = [
@@ -1318,7 +922,7 @@ export class PlayerController {
     if (changed) {
       this.sceneWorld.syncDrops();
       this.ui.refreshQuickbar();
-      this._emitDropsSync();
+      this.emitDropsSync();
     }
   }
 
@@ -1328,9 +932,9 @@ export class PlayerController {
     if (equipped?.type === 'seed') {
       const pg = this.getGridPos();
       this.hoveredTile = pg;
-      const patch = this._getSeedPatchCoords(pg.gx, pg.gz, false).map(([tx, tz]) => {
+      const patch = this.actions.getSeedPatchCoords(pg.gx, pg.gz, false).map(([tx, tz]) => {
         const t = this.world.getTile(tx, tz);
-        return [tx, tz, this._isSeedTilePlantable(t) ? 0xffe46b : 0x6b7075];
+        return [tx, tz, this.actions.isSeedTilePlantable(t) ? 0xffe46b : 0x6b7075];
       });
       this.sceneWorld.setHoverTiles(patch, 0xffe46b);
       return;
@@ -1360,9 +964,9 @@ export class PlayerController {
 
     if (inReach && equipped) {
       if (equipped.id === 'watering_can') {
-        const patch = this._getWaterPatchCoords(g.gx, g.gz, false).map(([tx, tz]) => {
+        const patch = this.actions.getWaterPatchCoords(g.gx, g.gz, false).map(([tx, tz]) => {
           const t = this.world.getTile(tx, tz);
-          return [tx, tz, this._isTileWaterable(t) ? 0x5cc4ff : 0x6b7075];
+          return [tx, tz, this.actions.isTileWaterable(t) ? 0x5cc4ff : 0x6b7075];
         });
         this.sceneWorld.setHoverTiles(patch, 0x5cc4ff);
         return;
@@ -1382,24 +986,9 @@ export class PlayerController {
     this.sceneWorld.setHoverTiles(coords, inReach ? 0xffe46b : 0x7bffa8);
   }
 
-  _getTargetCoords(useMouse) {
-    const pg = this.getGridPos();
-    if (useMouse && this.hoveredTile) {
-      const wp = this.sceneWorld.gridToWorld(this.hoveredTile.gx, this.hoveredTile.gz);
-      if (Math.hypot(wp.x - this.wx, wp.z - this.wz) <= 2.35) {
-        return this.hoveredTile;
-      }
-    }
-    const [fx, fz] = this._getFrontOffset();
-    const tx = pg.gx + Math.sign(fx);
-    const tz = pg.gz + Math.sign(fz);
-    if (this.world.inBounds(tx, tz)) return { gx: tx, gz: tz };
-    return pg;
-  }
-
   _updateContextPrompt() {
     const pg = this.getGridPos();
-    const target = this._getTargetCoords(true);
+    const target = this.getTargetCoords(true);
     const tile = this.world.getTile(target.gx, target.gz);
     let msg = '';
 
@@ -1437,480 +1026,5 @@ export class PlayerController {
     }
 
     this.ui.setContextPrompt(msg);
-  }
-
-  performContextAction() {
-    if (this.actionLock > 0) return;
-
-    if (this.inInterior) {
-      const nearBed = Math.hypot(this.wx + 2.2, this.wz + 0.9) < 1.55;
-      const nearDesk = Math.hypot(this.wx - 2.3, this.wz + 1.0) < 1.45;
-      const nearDoor = Math.hypot(this.wx, this.wz - 2.2) < 1.05;
-      if (nearBed) this._interactBed();
-      else if (nearDesk) this.ui.openShop('buy');
-      else if (nearDoor) this.exitInterior();
-      return;
-    }
-
-    const pg = this.getGridPos();
-    const target = this._getTargetCoords(true);
-    const tile = this.world.getTile(target.gx, target.gz);
-
-    if (this.carryingStone) {
-      if (tile && (tile.isPond || this.world.isNearPond(pg.gx, pg.gz))) {
-        const pondTile = tile.isPond ? tile : this._findAdjacentPond(pg.gx, pg.gz);
-        if (pondTile) {
-          this._throwCarriedStone(pondTile);
-          return;
-        }
-      }
-      this.carryingStone = false;
-      this.ui.setCarrying(false);
-      if (this.systems.addItem('stone', 1) === 0) {
-        this.world.spawnDrop('stone', 1, pg.gx, pg.gz);
-        this.sceneWorld.syncDrops();
-        this._emitDropsSync();
-      }
-      this.audio.play('pickup');
-      this.ui.refreshQuickbar();
-      return;
-    }
-
-    if (this.world.isNearCabin(pg.gx, pg.gz)) {
-      this.enterInterior();
-      return;
-    }
-    if (this.world.isNearBin(pg.gx, pg.gz)) {
-      this.ui.openShop('buy');
-      return;
-    }
-
-    if (tile?.crop && tile.crop.stage >= 4) {
-      this._harvestTile(tile);
-      return;
-    }
-
-    if (tile?.rock && tile.rock.type === 'small') {
-      tile.rock = null;
-      this.sceneWorld.syncTileObject(tile);
-      this._emitTileUpdate(tile);
-      this.carryingStone = true;
-      this.ui.setCarrying(true);
-      this.audio.play('pickup');
-      this.ui.toast('Carrying stone — toss it in the pond or press [E] to pocket.', 'good');
-      return;
-    }
-
-    const sel = this.systems.getSelectedItem();
-    if (sel?.id === 'stone' && tile?.isPond) {
-      this.systems.consumeItem('stone', 1);
-      this._throwCarriedStone(tile);
-      this.ui.refreshQuickbar();
-      return;
-    }
-
-    if (sel && (sel.type === 'food' || sel.type === 'crop')) {
-      this.systems.eatItem(sel.id);
-      this.audio.play('eat');
-      this.ui.refreshAll();
-    }
-  }
-
-  _findAdjacentPond(gx, gz) {
-    for (let dz = -1; dz <= 1; dz++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const t = this.world.getTile(gx + dx, gz + dz);
-        if (t?.isPond) return t;
-      }
-    }
-    return null;
-  }
-
-  _throwCarriedStone(pondTile) {
-    this._faceTarget(pondTile.gx, pondTile.gz);
-    this.carryingStone = false;
-    this.ui.setCarrying(false);
-    this.actionLock = 0.25;
-    this.animName = 'plant';
-
-    this.sceneWorld.throwStoneIntoPond(
-      this.wx,
-      this.wz,
-      pondTile.gx,
-      pondTile.gz,
-      () => {
-        this.audio.play('splash');
-        this.systems.addXp(3);
-      }
-    );
-    this.ui.toast('The stone vanishes into the bottomless depths...', 'good');
-  }
-
-  performPrimaryAction(useMouse = true, isBotAction = false) {
-    if (this.actionLock > 0) return;
-
-    if (this.inInterior) {
-      this.performContextAction();
-      return;
-    }
-
-    const target = this._getTargetCoords(useMouse);
-    const tile = this.world.getTile(target.gx, target.gz);
-    if (!tile) return;
-
-    if (this.carryingStone) {
-      if (tile.isPond) {
-        this._throwCarriedStone(tile);
-      } else {
-        this.ui.toast('Walk to the pond to throw the stone, or press [E] to store it.');
-      }
-      return;
-    }
-
-    if (tile.crop && tile.crop.stage >= 4) {
-      this._harvestTile(tile);
-      return;
-    }
-
-    if (tile.isCabin) {
-      this.enterInterior();
-      return;
-    }
-    if (tile.isShippingBin) {
-      this.ui.openShop('buy');
-      return;
-    }
-
-    const sel = this.systems.getSelectedItem();
-    if (!sel) return;
-
-    this._faceTarget(target.gx, target.gz);
-
-    if (sel.id === 'stone' && tile.isPond) {
-      this.systems.consumeItem('stone', 1);
-      this._throwCarriedStone(tile);
-      this.ui.refreshQuickbar();
-      return;
-    }
-
-    if (sel.type === 'tool') {
-      this._useTool(sel.id, target, tile, isBotAction);
-    } else if (sel.type === 'seed') {
-      const pg = this.getGridPos();
-      const centerTile = isBotAction ? tile : (this.world.getTile(pg.gx, pg.gz) || tile);
-      this._plantSeed(sel, centerTile, isBotAction);
-    } else if (sel.type === 'sapling') {
-      if (this.world.plantSapling(tile.gx, tile.gz, sel.treeType)) {
-        this.systems.consumeItem(sel.id, 1);
-        this.sceneWorld.syncTileObject(tile);
-        this._emitTileUpdate(tile);
-        this.audio.play('plant');
-        this.actionLock = 0.22;
-        this.animName = 'plant';
-        this.ui.refreshQuickbar();
-      } else {
-        this.audio.play('error');
-        this.ui.toast('Cannot plant a sapling here.', 'warn');
-      }
-    } else if (sel.type === 'decor') {
-      if (!tile.isPond && !tile.isCabin && !tile.isShippingBin && !tile.tree && !tile.rock && !tile.crop && !tile.decor) {
-        tile.decor = { kind: sel.decorKind };
-        tile.prop = null;
-        this.systems.consumeItem(sel.id, 1);
-        this.sceneWorld.syncTileObject(tile);
-        this._emitTileUpdate(tile);
-        this.audio.play('plant');
-        this.ui.refreshQuickbar();
-      } else {
-        this.audio.play('error');
-      }
-    } else if (sel.type === 'food' || sel.type === 'crop') {
-      this.systems.eatItem(sel.id);
-      this.audio.play('eat');
-      this.ui.refreshAll();
-    }
-  }
-
-  _useTool(toolId, target, tile, isBotAction = false) {
-    const tier = this.systems.toolTiers[toolId] || 1;
-    const stats = TOOL_TIERS[tier];
-
-    if (toolId === 'watering_can') {
-      if (tile.isPond) {
-        this.systems.waterLevel = stats.waterCap;
-        this.audio.play('water');
-        this.actionLock = stats.actionLock;
-        this.animName = 'water';
-        this.ui.toast(`Refilled Watering Can (${stats.waterCap}/${stats.waterCap})`, 'good');
-        this.ui.refreshHUD();
-        return;
-      }
-
-      if (this.systems.waterLevel <= 0) {
-        this.audio.play('error');
-        this.ui.toast('Watering Can is empty! Refill at the pond.', 'warn');
-        return;
-      }
-
-      let wateredAny = false;
-      const waterCoords = this._getWaterPatchCoords(target.gx, target.gz, isBotAction);
-      for (const [tx, tz] of waterCoords) {
-        if (this.systems.waterLevel <= 0) break;
-        const t = this.world.getTile(tx, tz);
-        if (!t || !this._isTileWaterable(t)) continue;
-        t.state = TILE_STATE.WATERED;
-        if (t.crop) {
-          t.crop.wateredToday = true;
-          if (t.crop.sproutTimer === undefined) {
-            t.crop.sproutTimer = 0;
-          }
-        }
-        this.systems.waterLevel--;
-        this.sceneWorld.paintTile(t);
-        this.sceneWorld.spawnParticles(t.gx, t.gz, 0x5cc4ff, 6, 1.5, 0.25);
-        this._emitTileUpdate(t);
-        wateredAny = true;
-      }
-
-      if (wateredAny) {
-        this.systems.consumeEnergy(stats.energyCost);
-        this.audio.play('water');
-        this.actionLock = stats.actionLock;
-        this.animName = 'water';
-        this.ui.refreshHUD();
-      }
-      return;
-    }
-
-    if (!this.systems.hasEnergy(stats.energyCost)) {
-      this.audio.play('error');
-      this.ui.toast('Exhausted! Eat food or sleep in your cabin.', 'warn');
-      return;
-    }
-
-    if (toolId === 'axe') {
-      if (tile.tree && !tile.tree.falling) {
-        this.systems.consumeEnergy(stats.energyCost);
-        this.actionLock = stats.actionLock;
-        this.animName = 'chop';
-
-        if (tile.tree.isStump) {
-          tile.tree.stumpHp -= stats.power;
-          tile.tree.hitFlash = 1;
-          this.sceneWorld.markTreeActive(tile);
-          this.audio.play('chop');
-          this.sceneWorld.spawnParticles(tile.gx, tile.gz, 0xb8844c, 7, 2.2, 0.35);
-          if (tile.tree.stumpHp <= 0) {
-            tile.tree = null;
-            tile.state = TILE_STATE.CLEARED;
-            this.world.spawnDrop('wood', 1, tile.gx, tile.gz);
-            this.sceneWorld.syncTileObject(tile);
-            this.sceneWorld.syncDrops();
-            this.systems.addXp(5);
-            this._emitTileUpdate(tile);
-            this._emitDropsSync();
-          } else {
-            this._emitTileUpdate(tile);
-          }
-        } else {
-          tile.tree.hp -= stats.power;
-          tile.tree.hitFlash = 1;
-          this.sceneWorld.markTreeActive(tile);
-          this.audio.play('chop');
-          this.sceneWorld.spawnParticles(tile.gx, tile.gz, 0xd4a468, 8, 2.5, 0.6);
-          if (tile.tree.hp <= 0) {
-            tile.tree.falling = true;
-            this.audio.play('tree_fall');
-          } else {
-            this._emitTileUpdate(tile);
-          }
-        }
-        this.ui.refreshHUD();
-      } else if (tile.prop || tile.decor) {
-        this.systems.consumeEnergy(1);
-        this.actionLock = stats.actionLock;
-        this.animName = 'chop';
-        const hadDecor = Boolean(tile.decor);
-        if (tile.decor) {
-          this.world.spawnDrop(tile.decor.kind === 'lantern' ? 'decor_lantern' : 'decor_fence', 1, tile.gx, tile.gz);
-          tile.decor = null;
-          this.sceneWorld.syncDrops();
-        }
-        tile.prop = null;
-        tile.state = TILE_STATE.CLEARED;
-        this.sceneWorld.syncTileObject(tile);
-        this._emitTileUpdate(tile);
-        if (hadDecor) this._emitDropsSync();
-        this.audio.play('chop');
-        this.ui.refreshHUD();
-      }
-      return;
-    }
-
-    if (toolId === 'pickaxe') {
-      if (tile.rock) {
-        const def = ROCK_TYPES[tile.rock.type];
-        if (tier < def.minTier) {
-          this.audio.play('error');
-          this.ui.toast(`Requires ${TOOL_TIERS[def.minTier].name} Pickaxe for ${def.name}.`, 'warn');
-          return;
-        }
-        this.systems.consumeEnergy(stats.energyCost);
-        this.actionLock = stats.actionLock;
-        this.animName = 'mine';
-        this.audio.play('mine');
-        tile.rock.hp -= stats.power;
-        this.sceneWorld.spawnParticles(
-          tile.gx,
-          tile.gz,
-          def.veinColor ? 0x48c9d6 : 0x9aa0a6,
-          8,
-          2.6,
-          0.35
-        );
-
-        if (tile.rock.hp <= 0) {
-          const stones = def.stoneMin + Math.floor(Math.random() * (def.stoneMax - def.stoneMin + 1));
-          this.world.spawnDrop('stone', stones, tile.gx, tile.gz);
-          if (def.bonusItem) {
-            this.world.spawnDrop(def.bonusItem, def.bonusQty || 1, tile.gx, tile.gz);
-          }
-          tile.rock = null;
-          tile.state = TILE_STATE.CLEARED;
-          this.sceneWorld.syncTileObject(tile);
-          this.sceneWorld.syncDrops();
-          this.systems.addXp(def.xp);
-          this._emitTileUpdate(tile);
-          this._emitDropsSync();
-        } else {
-          this._emitTileUpdate(tile);
-        }
-        this.ui.refreshHUD();
-      }
-      return;
-    }
-
-    if (toolId === 'hoe') {
-      let hoedAny = false;
-      for (const [ox, oz] of stats.aoe) {
-        const t = this.world.getTile(target.gx + ox, target.gz + oz);
-        if (!t || t.isPond || t.isCabin || t.isShippingBin || t.tree || t.rock || t.crop || t.decor) {
-          continue;
-        }
-        if (
-          t.state === TILE_STATE.UNTOUCHED ||
-          t.state === TILE_STATE.CLEARED ||
-          t.state === TILE_STATE.HARVESTED
-        ) {
-          t.prop = null;
-          t.state = TILE_STATE.HOED;
-          this.sceneWorld.syncTileObject(t);
-          this.sceneWorld.spawnParticles(t.gx, t.gz, 0x6e4a29, 5, 1.8, 0.15);
-          this._emitTileUpdate(t);
-          hoedAny = true;
-        }
-      }
-      if (hoedAny) {
-        this.systems.consumeEnergy(stats.energyCost);
-        this.audio.play('hoe');
-        this.actionLock = stats.actionLock;
-        this.animName = 'dig';
-        this.ui.refreshHUD();
-      }
-    }
-  }
-
-  _plantSeed(seedItem, tile, isBotAction = false) {
-    const cropDef = CROPS[seedItem.cropId];
-    const season = this.systems.getCurrentSeason();
-    const inSeason = cropDef.seasons.includes(season.id) && season.id !== 'winter';
-
-    const plantable = this._getSeedPatchCoords(tile.gx, tile.gz, isBotAction)
-      .map(([gx, gz]) => this.world.getTile(gx, gz))
-      .filter((t) => this._isSeedTilePlantable(t));
-
-    if (plantable.length === 0) {
-      this.audio.play('error');
-      this.ui.toast('Till the land with your Hoe first!', 'warn');
-      return;
-    }
-
-    const unlimitedSeeds = Boolean(this.options?.devUnlimitedSeeds);
-    if (!unlimitedSeeds && !this.systems.consumeItem(seedItem.id, 1)) return;
-
-    let planted = 0;
-
-    for (const t of plantable) {
-      const wasWatered = t.state === TILE_STATE.WATERED;
-      t.crop = {
-        cropUid: this.world.nextUid++,
-        cropId: cropDef.id,
-        stage: 0,
-        progressDays: 0,
-        wateredToday: wasWatered,
-        sproutTimer: 0,
-        daysPlanted: 0,
-        wateredDays: 0,
-        outOfSeasonExtra: inSeason ? 0 : 1,
-        fullyGrown: false,
-      };
-      t.state = wasWatered ? TILE_STATE.WATERED : TILE_STATE.PLANTED;
-      this.sceneWorld.syncTileObject(t);
-      if (planted < 18) {
-        this.sceneWorld.spawnParticles(t.gx, t.gz, 0xffe44d, 2, 1.0, 0.08);
-      }
-      this._emitTileUpdate(t);
-      planted++;
-    }
-
-    if (planted > 0) {
-      this.audio.play('plant');
-      this.actionLock = 0.22;
-      this.animName = 'plant';
-      const extraTag = unlimitedSeeds ? ' (Unlimited)' : '';
-      const suffix = inSeason ? `${extraTag}!` : `${extraTag} (out of season: water to grow, +1 day)!`;
-      this.ui.toast(`Planted ${planted} ${cropDef.name} seed${planted === 1 ? '' : 's'}${suffix}`, 'good');
-      this.ui.refreshQuickbar();
-    }
-  }
-
-  _harvestTile(tile) {
-    if (!tile.crop || tile.crop.stage < 4) return;
-    const def = CROPS[tile.crop.cropId];
-    let qty = 1;
-    if (def.bonusChance && Math.random() < def.bonusChance) qty = 2;
-
-    const added = this.systems.addItem(def.id, qty);
-    let droppedExtra = false;
-    if (added < qty) {
-      this.world.spawnDrop(def.id, qty - added, tile.gx, tile.gz);
-      this.sceneWorld.syncDrops();
-      droppedExtra = true;
-    }
-
-    this.audio.play('harvest');
-    this.actionLock = 0.25;
-    this.animName = 'harvest';
-    this.sceneWorld.spawnParticles(tile.gx, tile.gz, def.color, 9, 2.0, 0.45);
-    this.systems.addXp(def.xp);
-    this.ui.toast(`Harvested +${qty} ${def.name}!`, 'good');
-
-    if (def.regrowDays > 0) {
-      const season = this.systems.getCurrentSeason();
-      const inSeason = def.seasons.includes(season.id) && season.id !== 'winter';
-      tile.crop.stage = 2;
-      tile.crop.fullyGrown = false;
-      tile.crop.outOfSeasonExtra = inSeason ? 0 : 1;
-      tile.crop.progressDays = Math.max(0, def.growthDays - def.regrowDays);
-      tile.state = tile.crop.wateredToday ? TILE_STATE.WATERED : TILE_STATE.GROWING;
-    } else {
-      tile.crop = null;
-      tile.state = TILE_STATE.HARVESTED;
-    }
-
-    this.sceneWorld.syncTileObject(tile);
-    this._emitTileUpdate(tile);
-    if (droppedExtra) this._emitDropsSync();
-    this.ui.refreshAll();
   }
 }
