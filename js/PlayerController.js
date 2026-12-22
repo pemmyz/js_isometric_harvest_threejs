@@ -436,9 +436,10 @@ export class PlayerController {
     const g = this.sceneWorld.worldToGrid(pt.x, pt.z);
     if (!this.world.inBounds(g.gx, g.gz)) return;
 
+    const wp = this.sceneWorld.gridToWorld(g.gx, g.gz);
     this.hoveredTile = g;
     const tile = this.world.getTile(g.gx, g.gz);
-    const dist = Math.hypot(pt.x - this.wx, pt.z - this.wz);
+    const dist = Math.hypot(wp.x - this.wx, wp.z - this.wz);
     const sel = this.systems.getSelectedItem();
     const actionable = sel?.type === 'seed'
       ? this.actions
@@ -453,7 +454,7 @@ export class PlayerController {
     }
 
     // Within reach and actionable -> execute immediately
-    if (dist <= 2.25 && actionable) {
+    if (dist <= 2.35 && actionable) {
       this.path = [];
       this.moveTarget = null;
       this.sceneWorld.setWalkMarker(0, 0, false);
@@ -468,8 +469,8 @@ export class PlayerController {
     if (path && path.length > 0) {
       this.path = path;
       this.moveTarget = {
-        wx: pt.x,
-        wz: pt.z,
+        wx: actionable ? wp.x : pt.x,
+        wz: actionable ? wp.z : pt.z,
         gx: g.gx,
         gz: g.gz,
         interactOnArrive: actionable,
@@ -485,8 +486,8 @@ export class PlayerController {
       this.path = [];
       this.ui.toast('Cannot be routed', 'warn');
       this.moveTarget = {
-        wx: pt.x,
-        wz: pt.z,
+        wx: actionable ? wp.x : pt.x,
+        wz: actionable ? wp.z : pt.z,
         gx: g.gx,
         gz: g.gz,
         interactOnArrive: actionable,
@@ -508,7 +509,7 @@ export class PlayerController {
     const pg = this.getGridPos();
     if (useMouse && this.hoveredTile) {
       const wp = this.sceneWorld.gridToWorld(this.hoveredTile.gx, this.hoveredTile.gz);
-      if (Math.hypot(wp.x - this.wx, wp.z - this.wz) <= 2.35) {
+      if (Math.hypot(wp.x - this.wx, wp.z - this.wz) <= 2.5) {
         return this.hoveredTile;
       }
     }

@@ -640,10 +640,10 @@ export class WorldState {
       isShippingBin: flag === 'S',
       tree: treeRaw ? {
         type: treeRaw.t,
-        hp: treeRaw.h,
-        maxHp: TREE_TYPES[treeRaw.t].hp,
+        hp: Number.isFinite(treeRaw.h) ? treeRaw.h : (TREE_TYPES[treeRaw.t]?.hp ?? 5),
+        maxHp: TREE_TYPES[treeRaw.t]?.hp ?? 5,
         isStump: !!treeRaw.s,
-        stumpHp: treeRaw.sh,
+        stumpHp: Number.isFinite(treeRaw.sh) ? treeRaw.sh : Math.max(2, Math.ceil((TREE_TYPES[treeRaw.t]?.hp ?? 5) * 0.4)),
         targetType: treeRaw.tt || undefined,
         saplingDays: treeRaw.sd || 0,
         hitFlash: 0,

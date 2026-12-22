@@ -717,11 +717,24 @@ export class SceneWorld {
     }
     this.lanternLights.clear();
 
+    const finishedTrees = [];
     for (const tile of this.world.tiles) {
+      if (tile.tree && tile.tree.falling) {
+        tile.tree.falling = false;
+        tile.tree.fallAngle = 0;
+        if (!tile.tree.isStump) {
+          tile.tree.isStump = true;
+          finishedTrees.push(tile);
+        }
+      }
       this.syncTileObject(tile, false);
     }
     this.groundTex.needsUpdate = true;
     this.syncDrops();
+
+    for (const tile of finishedTrees) {
+      if (this.onTreeFallComplete) this.onTreeFallComplete(tile);
+    }
 
     if (this.inInterior) {
       for (const grp of this.chunkGroups.values()) grp.visible = false;
@@ -770,6 +783,9 @@ export class SceneWorld {
       this._getChunkGroup(tile.gx, tile.gz).add(obj);
       this._freezeMatrix(obj);
       this.tileObjects.set(idx, obj);
+      if (tile.tree && (tile.tree.falling || tile.tree.hitFlash > 0)) {
+        this.markTreeActive(tile);
+      }
     }
   }
 
@@ -1232,7 +1248,18 @@ export class SceneWorld {
       }
       const idx = tile.gz * this.world.size + tile.gx;
       const obj = this.tileObjects.get(idx);
-      if (!obj) continue;
+      if (!obj) {
+        tile.tree.falling = false;
+        tile.tree.fallAngle = 0;
+        tile.tree.hitFlash = 0;
+        if (!tile.tree.isStump && tile.tree.hp <= 0) {
+          tile.tree.isStump = true;
+          this.syncTileObject(tile);
+          if (this.onTreeFallComplete) this.onTreeFallComplete(tile);
+        }
+        this.activeTrees.delete(tile);
+        continue;
+      }
 
       if (tile.tree.hitFlash > 0) {
         tile.tree.hitFlash = Math.max(0, tile.tree.hitFlash - dt * 5);

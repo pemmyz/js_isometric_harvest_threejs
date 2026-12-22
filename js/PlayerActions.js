@@ -3,6 +3,7 @@ import {
   ROCK_TYPES,
   TILE_STATE,
   TOOL_TIERS,
+  TREE_TYPES,
 } from './Config.js';
 
 export class PlayerActions {
@@ -442,13 +443,28 @@ export class PlayerActions {
     }
 
     if (toolId === 'axe') {
-      if (tile.tree && !tile.tree.falling) {
+      if (tile.tree) {
+        if (tile.tree.falling) {
+          if (this.sceneWorld.activeTrees.has(tile)) return;
+          // Recover an orphaned falling tree so it can always be cleared
+          tile.tree.falling = false;
+          tile.tree.fallAngle = 0;
+          if (!tile.tree.isStump && (!Number.isFinite(tile.tree.hp) || tile.tree.hp <= 0)) {
+            tile.tree.isStump = true;
+            this.sceneWorld.syncTileObject(tile);
+            if (this.sceneWorld.onTreeFallComplete) this.sceneWorld.onTreeFallComplete(tile);
+            return;
+          }
+          this.sceneWorld.syncTileObject(tile);
+        }
+
         this.systems.consumeEnergy(stats.energyCost);
         p.actionLock = stats.actionLock;
         p.animName = 'chop';
 
         if (tile.tree.isStump) {
-          tile.tree.stumpHp -= stats.power;
+          const curStumpHp = Number.isFinite(tile.tree.stumpHp) ? tile.tree.stumpHp : 2;
+          tile.tree.stumpHp = curStumpHp - stats.power;
           tile.tree.hitFlash = 1;
           this.sceneWorld.markTreeActive(tile);
           this.audio.play('chop');
@@ -466,7 +482,9 @@ export class PlayerActions {
             p.emitTileUpdate(tile);
           }
         } else {
-          tile.tree.hp -= stats.power;
+          const defHp = TREE_TYPES[tile.tree.type]?.hp ?? 5;
+          const curHp = Number.isFinite(tile.tree.hp) ? tile.tree.hp : defHp;
+          tile.tree.hp = curHp - stats.power;
           tile.tree.hitFlash = 1;
           this.sceneWorld.markTreeActive(tile);
           this.audio.play('chop');
