@@ -138,7 +138,12 @@ export class GameSystems {
     const seasonChanged = this.seasonIdx !== prevSeason;
     const season = this.getCurrentSeason();
 
-    const grown = this.world.advanceDailyCrops(season);
+    const cropRes = this.world.advanceDailyCrops(season);
+    const planted = cropRes?.plantedCount ?? 0;
+    const watered = cropRes?.wateredCount ?? 0;
+    const grown = cropRes?.grownCount ?? 0;
+    const mature = cropRes?.matureCount ?? 0;
+    const totalMature = cropRes?.totalMatureCount ?? mature;
     this.minutesOfDay = DAY_START_MIN;
     this._secAccum = 0;
 
@@ -151,7 +156,7 @@ export class GameSystems {
     }
 
     this.world.saveToStorage(this.exportState());
-    return { seasonChanged, season, grown };
+    return { seasonChanged, season, planted, watered, grown, mature, totalMature };
   }
 
   hasEnergy(amount) {

@@ -420,30 +420,78 @@ export class WorldState {
   }
 
   advanceDailyCrops(season) {
+    let plantedCount = 0;
+    let wateredCount = 0;
     let grownCount = 0;
+    let matureCount = 0;
+    let totalMatureCount = 0;
+
     for (const tile of this.tiles) {
       if (!tile.crop) continue;
       const def = CROPS[tile.crop.cropId];
       if (!def) continue;
 
-      const inSeason = def.seasons.includes(season.id);
-      if (season.id === 'winter' || !inSeason) {
-        tile.crop.wateredToday = false;
-        if (tile.state === TILE_STATE.WATERED) tile.state = TILE_STATE.GROWING;
-        continue;
+      if (tile.crop.cropUid === undefined) {
+        tile.crop.cropUid = this.nextUid++;
       }
 
-      if (tile.crop.stage < 4) {
-        const gain = tile.crop.wateredToday ? season.growthMult : 0.2;
-        tile.crop.progressDays += gain;
-        const ratio = Math.min(1, tile.crop.progressDays / def.growthDays);
-        const newStage = ratio >= 1 ? 4 : Math.min(3, Math.floor(ratio * 4));
-        if (newStage > tile.crop.stage) grownCount++;
+      plantedCount++;
+      tile.crop.daysPlanted = (tile.crop.daysPlanted || 0) + 1;
+
+      const inSeason = def.seasons.includes(season.id) && season.id !== 'winter';
+      if (!inSeason && !tile.crop.outOfSeasonExtra) {
+        tile.crop.outOfSeasonExtra = 1;
+      }
+
+      const wasWatered = Boolean(tile.crop.wateredToday || tile.state === TILE_STATE.WATERED);
+      if (wasWatered) {
+        wateredCount++;
+        tile.crop.wateredDays = (tile.crop.wateredDays || 0) + 1;
+      }
+
+      if (tile.crop.stage < 4 && !tile.crop.fullyGrown) {
+        const prevProgress = tile.crop.progressDays || 0;
+
+        if (wasWatered) {
+          // Watered crops grow even out of season (including winter), with +1 extra day required
+          const gain = inSeason ? season.growthMult : 1.0;
+          tile.crop.progressDays = prevProgress + gain;
+        } else if (inSeason) {
+          tile.crop.progressDays = prevProgress + 0.2;
+        }
+
+        const requiredDays = def.growthDays + (tile.crop.outOfSeasonExtra || 0);
+        const ratio = Math.min(1, (tile.crop.progressDays || 0) / requiredDays);
+        const newStage = ratio >= 1
+          ? 4
+          : Math.max(
+              tile.crop.stage,
+              tile.crop.progressDays > 0 ? 1 : 0,
+              Math.min(3, Math.floor(ratio * 4))
+            );
+
+        if ((tile.crop.progressDays || 0) > prevProgress || newStage > tile.crop.stage) {
+          grownCount++;
+        }
         tile.crop.stage = newStage;
+
+        if (newStage >= 4) {
+          tile.crop.fullyGrown = true;
+          matureCount++;
+        } else {
+          tile.crop.fullyGrown = false;
+        }
+      } else {
+        tile.crop.stage = 4;
+        tile.crop.fullyGrown = true;
+      }
+
+      if (tile.crop.fullyGrown) {
+        totalMatureCount++;
       }
 
       tile.crop.wateredToday = false;
-      if (tile.crop.stage >= 4) {
+      if (tile.crop.fullyGrown) {
         tile.state = TILE_STATE.MATURE;
       } else {
         tile.state = tile.crop.stage === 0 ? TILE_STATE.PLANTED : TILE_STATE.GROWING;
@@ -462,7 +510,30 @@ export class WorldState {
       }
     }
 
-    return grownCount;
+    return { plantedCount, wateredCount, grownCount, matureCount, totalMatureCount };
+  }
+
+  updateWateredSeeds(dt, seasonId, onSprout) {
+    for (const tile of this.tiles) {
+      if (!tile.crop || tile.crop.stage !== 0) continue;
+      if (!tile.crop.wateredToday && tile.state !== TILE_STATE.WATERED) continue;
+
+      const def = CROPS[tile.crop.cropId];
+      if (!def) continue;
+
+      const inSeason = def.seasons.includes(seasonId) && seasonId !== 'winter';
+      if (!inSeason && !tile.crop.outOfSeasonExtra) {
+        tile.crop.outOfSeasonExtra = 1;
+      }
+
+      tile.crop.wateredToday = true;
+      tile.crop.sproutTimer = (tile.crop.sproutTimer || 0) + dt;
+      if (tile.crop.sproutTimer >= 10) {
+        tile.crop.stage = 1;
+        tile.crop.sproutTimer = 0;
+        if (onSprout) onSprout(tile);
+      }
+    }
   }
 
   /* ========================================================================

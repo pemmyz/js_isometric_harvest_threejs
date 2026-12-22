@@ -202,10 +202,13 @@ export class TextureAtlas {
     const fruit = crop.color;
 
     if (stage === 0) {
-      // Seeds scattered in soil
-      this._px(ctx, 5, 13, '#d9c18b', 2, 2);
-      this._px(ctx, 9, 12, '#c4a86e', 2, 2);
-      this._px(ctx, 7, 14, '#e6d09c', 2, 1);
+      // Bright yellow seeds clearly scattered on the soil surface
+      this._px(ctx, 3, 4, '#ffe44d', 2, 2);
+      this._px(ctx, 9, 3, '#f5c227', 2, 2);
+      this._px(ctx, 6, 7, '#fff080', 2, 2);
+      this._px(ctx, 11, 8, '#ffe44d', 2, 2);
+      this._px(ctx, 4, 11, '#f5c227', 2, 2);
+      this._px(ctx, 9, 12, '#ffe44d', 2, 2);
     } else if (stage === 1) {
       // Small sprout
       this._px(ctx, 7, 11, '#3d7d34', 2, 4);

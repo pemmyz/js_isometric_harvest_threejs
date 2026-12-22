@@ -638,7 +638,7 @@ export class SceneWorld {
 
   _buildHoverMarkers() {
     const geo = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.96, 0.06, 0.96));
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < 36; i++) {
       const mat = new THREE.LineBasicMaterial({ color: 0xffe46b, transparent: true, opacity: 0.9 });
       const marker = new THREE.LineSegments(geo, mat);
       marker.position.y = 0.04;
@@ -682,7 +682,7 @@ export class SceneWorld {
       if (i < coords.length) {
         const p = this.gridToWorld(coords[i][0], coords[i][1]);
         m.position.set(p.x, 0.04, p.z);
-        m.material.color.setHex(colorHex);
+        m.material.color.setHex(coords[i][2] ?? colorHex);
         m.visible = true;
       } else {
         m.visible = false;
@@ -760,7 +760,7 @@ export class SceneWorld {
     }
 
     if (obj) {
-      obj.position.set(pos.x, 0, pos.z);
+      obj.position.set(pos.x, obj.position.y, pos.z);
       obj.userData.tile = tile;
       this._getChunkGroup(tile.gx, tile.gz).add(obj);
       this._freezeMatrix(obj);
@@ -871,6 +871,27 @@ export class SceneWorld {
   }
 
   _createCropObject(crop) {
+    if (crop.stage === 0) {
+      const mat = this._getMat(`cropseedmat_${crop.cropId}`, () => {
+        const tex = this.atlas.getCropTexture(crop.cropId, 0);
+        return this._applyStencil(new THREE.MeshBasicMaterial({
+          map: tex,
+          transparent: true,
+          alphaTest: 0.4,
+        }), 0);
+      });
+      const mesh = new THREE.Mesh(
+        this._getGeo('crop_seed_plane', () => {
+          const g = new THREE.PlaneGeometry(0.82, 0.82);
+          g.rotateX(-Math.PI / 2);
+          return g;
+        }),
+        mat
+      );
+      mesh.position.y = 0.03;
+      return mesh;
+    }
+
     const mat = this._getMat(`cropmat_${crop.cropId}_${crop.stage}`, () => {
       const tex = this.atlas.getCropTexture(crop.cropId, crop.stage);
       return this._applyStencil(new THREE.SpriteMaterial({
@@ -882,7 +903,7 @@ export class SceneWorld {
     const sprite = new THREE.Sprite(mat);
     const size = crop.stage === 4 ? 0.88 : 0.72;
     sprite.scale.set(size, size, 1);
-    sprite.position.y = size * 0.45;
+    sprite.position.y = size * 0.5;
     return sprite;
   }
 

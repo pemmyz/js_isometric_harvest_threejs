@@ -458,17 +458,35 @@ export class UIManager {
     for (const meta of OPTION_META) {
       const row = document.createElement('label');
       row.className = 'option-row';
-      row.innerHTML = `
-        <div class="option-info">
-          <div class="option-title">${meta.label}</div>
-          <div class="option-desc">${meta.desc}</div>
-        </div>
-        <input class="option-toggle" type="checkbox" ${this.options[meta.key] ? 'checked' : ''} />
-      `;
-      row.querySelector('input').addEventListener('change', (e) => {
-        this.options[meta.key] = e.target.checked;
-        if (this.onOptionsChange) this.onOptionsChange(this.options);
-      });
+      if (meta.type === 'select') {
+        const currentVal = this.options[meta.key];
+        const optsHtml = meta.choices
+          .map((c) => `<option value="${c.value}" ${Number(currentVal) === Number(c.value) ? 'selected' : ''}>${c.label}</option>`)
+          .join('');
+        row.innerHTML = `
+          <div class="option-info">
+            <div class="option-title">${meta.label}</div>
+            <div class="option-desc">${meta.desc}</div>
+          </div>
+          <select class="bot-select">${optsHtml}</select>
+        `;
+        row.querySelector('select').addEventListener('change', (e) => {
+          this.options[meta.key] = Number(e.target.value);
+          if (this.onOptionsChange) this.onOptionsChange(this.options);
+        });
+      } else {
+        row.innerHTML = `
+          <div class="option-info">
+            <div class="option-title">${meta.label}</div>
+            <div class="option-desc">${meta.desc}</div>
+          </div>
+          <input class="option-toggle" type="checkbox" ${this.options[meta.key] ? 'checked' : ''} />
+        `;
+        row.querySelector('input').addEventListener('change', (e) => {
+          this.options[meta.key] = e.target.checked;
+          if (this.onOptionsChange) this.onOptionsChange(this.options);
+        });
+      }
       list.appendChild(row);
     }
   }
@@ -763,11 +781,11 @@ export class UIManager {
       for (const itemId of SHOP_STOCK) {
         const def = ITEMS[itemId];
         const crop = def.cropId ? CROPS[def.cropId] : null;
-        const inSeason = crop ? crop.seasons.includes(season.id) : true;
+        const inSeason = crop ? (crop.seasons.includes(season.id) && season.id !== 'winter') : true;
         const seasonTag = crop
           ? inSeason
             ? ` ✅ In Season`
-            : ` ⚠️ (${crop.seasons.join('/')})`
+            : ` ⚠️ (${crop.seasons.join('/')} • +1d out of season)`
           : '';
 
         const row = document.createElement('div');

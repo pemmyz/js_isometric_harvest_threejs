@@ -84,12 +84,12 @@
               <input type="checkbox" data-bot-setting="autoHarvest" checked />
             </label>
             <label class="bot-setting-row">
-              <span>🌱 Auto Plant In-Season Seeds</span>
-              <input type="checkbox" data-bot-setting="autoPlant" />
+              <span>🌱 Auto Plant Seeds</span>
+              <input type="checkbox" data-bot-setting="autoPlant" checked />
             </label>
             <label class="bot-setting-row">
               <span>💧 Auto Water (Refills at Pond)</span>
-              <input type="checkbox" data-bot-setting="autoWater" />
+              <input type="checkbox" data-bot-setting="autoWater" checked />
             </label>
             <label class="bot-setting-row">
               <span>♾️ Keep Expanding Until OFF</span>
@@ -103,6 +103,22 @@
                 <option value="8">8×8</option>
                 <option value="12">12×12</option>
                 <option value="0">Full Map</option>
+              </select>
+            </label>
+            <label class="bot-setting-row">
+              <span>🌱 Bot Plant Grid</span>
+              <select id="bot-plant-grid-size" class="bot-select">
+                <option value="1">1×1</option>
+                <option value="3" selected>3×3</option>
+                <option value="6">6×6</option>
+              </select>
+            </label>
+            <label class="bot-setting-row">
+              <span>💧 Bot Water Grid</span>
+              <select id="bot-water-grid-size" class="bot-select">
+                <option value="1">1×1</option>
+                <option value="3" selected>3×3</option>
+                <option value="6">6×6</option>
               </select>
             </label>
           </div>

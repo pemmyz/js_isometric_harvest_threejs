@@ -480,6 +480,8 @@ const botStatusPill = document.getElementById('bot-status-pill');
 const botToggleBtn = document.getElementById('btn-bot-toggle');
 const botRecenterBtn = document.getElementById('btn-bot-recenter');
 const botGridSelect = document.getElementById('bot-grid-size');
+const botPlantGridSelect = document.getElementById('bot-plant-grid-size');
+const botWaterGridSelect = document.getElementById('bot-water-grid-size');
 const botStatusText = document.getElementById('bot-status-text');
 const botSettingChecks = document.querySelectorAll('[data-bot-setting]');
 
@@ -496,6 +498,8 @@ function syncBotMenuUI() {
   botToggleBtn.classList.toggle('primary', !active);
   botStatusText.textContent = `Status: ${player.botStatus}`;
   botGridSelect.value = String(botSettings.gridSize);
+  botPlantGridSelect.value = String(botSettings.plantGridSize ?? 3);
+  botWaterGridSelect.value = String(botSettings.waterGridSize ?? 3);
   botSettingChecks.forEach((cb) => {
     cb.checked = !!botSettings[cb.dataset.botSetting];
   });
@@ -545,6 +549,16 @@ botGridSelect.addEventListener('change', (e) => {
   saveBotSettings();
 });
 
+botPlantGridSelect.addEventListener('change', (e) => {
+  botSettings.plantGridSize = parseInt(e.target.value, 10) || 3;
+  saveBotSettings();
+});
+
+botWaterGridSelect.addEventListener('change', (e) => {
+  botSettings.waterGridSize = parseInt(e.target.value, 10) || 3;
+  saveBotSettings();
+});
+
 syncBotMenuUI();
 
 let gameStarted = false;
@@ -570,8 +584,11 @@ function handleSleep(fainted = false) {
     ui.toast(`Passed out past midnight! Woke up on ${res.season.name} Day ${systems.day}.`, 'warn');
   } else if (res.seasonChanged) {
     ui.toast(`A new season has arrived: ${res.season.icon} ${res.season.name}!`, 'good');
-  } else if (res.grown > 0) {
-    ui.toast(`Good morning! ${res.grown} crop(s) grew overnight.`, 'good');
+  } else if (res.planted > 0) {
+    ui.toast(
+      `Good morning! ${res.planted} planted • ${res.watered} watered • ${res.grown} grew • ${res.mature} newly ripe (${res.totalMature} ready).`,
+      'good'
+    );
   } else {
     ui.toast(`Morning of ${res.season.name} Day ${systems.day}. Saved to Slot ${worldState.activeSlot + 1}.`, 'good');
   }
@@ -791,6 +808,16 @@ renderer.setAnimationLoop(() => {
     if (!modalsOpen) {
       systems.playtimeSeconds += dt;
       systems.updateTime(dt, () => handleSleep(true));
+      worldState.updateWateredSeeds(dt, systems.getCurrentSeason().id, (tile) => {
+        sceneWorld.syncTileObject(tile);
+        sceneWorld.spawnParticles(tile.gx, tile.gz, 0x6ed15c, 4, 1.2, 0.2);
+        if (net.connected) {
+          net.sendWorldEvent({
+            kind: 'tile_update',
+            tile: worldState.exportTile(tile),
+          });
+        }
+      });
       audio.updateAmbience(dt, systems.minutesOfDay / 60, systems.getCurrentSeason().id);
     }
 

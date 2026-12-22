@@ -375,6 +375,7 @@ export const DEFAULT_OPTIONS = {
   particleLimitOpt: true,
   devFreeMoney: false,
   devNoTired: false,
+  devUnlimitedSeeds: false,
   botMode: false,
   coopMode: false,
 };
@@ -385,10 +386,12 @@ export const DEFAULT_BOT_SETTINGS = {
   clearProps: true,
   tillSoil: true,
   autoHarvest: true,
-  autoPlant: false,
-  autoWater: false,
+  autoPlant: true,
+  autoWater: true,
   continuousMode: true,
   gridSize: 6, // 4, 6, 8, 12, or 0 for Full Map
+  plantGridSize: 3, // 1, 3, or 6
+  waterGridSize: 3, // 1, 3, or 6
 };
 
 export const OPTION_META = [
@@ -401,6 +404,7 @@ export const OPTION_META = [
   { key: 'particleLimitOpt', label: 'Particle Cap & Weather Optimization', desc: 'Caps active particles to 55 and skips off-screen weather flakes.' },
   { key: 'devFreeMoney', label: 'Dev Mode: Free Everything', desc: 'Shop purchases and tool upgrades cost no gold or materials.' },
   { key: 'devNoTired', label: 'Dev Mode: Never Tired', desc: 'Infinite energy — running and using tools never exhaust the player.' },
+  { key: 'devUnlimitedSeeds', label: 'Dev Mode: Unlimited Seeds', desc: 'Planting never consumes seeds from your backpack (and bot can auto-plant freely).' },
   { key: 'botMode', label: 'Bot Mode (Auto Farm)', desc: 'Runs continuously until turned off. Configure tasks in the top-left Bot menu.' },
   { key: 'coopMode', label: 'Co-op Splitscreen (P2: Arrows/Enter or Pad 2)', desc: 'Single screen when players are close; splits automatically when apart.' },
 ];
