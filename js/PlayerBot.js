@@ -97,6 +97,15 @@ export class PlayerBot {
   }
 
   findInSeasonSeedId() {
+    const chosen = this.settings.plantCrop;
+    if (chosen && chosen !== 'auto') {
+      const targetSeedId = `seed_${chosen}`;
+      if (this.systems.getItemCount(targetSeedId) > 0 || this.player.options?.devUnlimitedSeeds) {
+        return targetSeedId;
+      }
+      return null;
+    }
+
     const seasonId = this.systems.getCurrentSeason().id;
     let fallbackSeed = null;
 

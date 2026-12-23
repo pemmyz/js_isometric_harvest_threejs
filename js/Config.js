@@ -375,6 +375,8 @@ export const DEFAULT_OPTIONS = {
   fastShadowMap: true,
   skipDistantSway: true,
   particleLimitOpt: true,
+  runInBackground: false,
+  soundMuted: true,
   devFreeMoney: false,
   devNoTired: false,
   devUnlimitedSeeds: false,
@@ -396,6 +398,7 @@ export const DEFAULT_BOT_SETTINGS = {
   gridSize: 6, // 4, 6, 8, 12, or 0 for Full Map
   plantGridSize: 3, // 1, 3, or 6
   waterGridSize: 3, // 1, 3, or 6
+  plantCrop: 'auto', // 'auto' or crop id from CROPS
 };
 
 export const OPTION_META = [
@@ -406,6 +409,8 @@ export const OPTION_META = [
   { key: 'fastShadowMap', label: 'Tight Fast Shadow Map', desc: 'Uses a viewport-fitted 1024px shadow map instead of 2048px.' },
   { key: 'skipDistantSway', label: 'Local-Only Tree Sway', desc: 'Only sways trees close to the player instead of all 800+ trees.' },
   { key: 'particleLimitOpt', label: 'Particle Cap & Weather Optimization', desc: 'Caps active particles to 55 and skips off-screen weather flakes.' },
+  { key: 'runInBackground', label: 'Run in Background (No Focus Needed)', desc: 'When ON, game & bot keep running unfocused/minimized. When OFF, opens Pause Menu when unfocused.' },
+  { key: 'soundMuted', label: 'Mute Sound', desc: 'Mutes all game audio and ambience (muted by default; press M to toggle).' },
   { key: 'devFreeMoney', label: 'Dev Mode: Free Everything', desc: 'Shop purchases and tool upgrades cost no gold or materials.' },
   { key: 'devNoTired', label: 'Dev Mode: Never Tired', desc: 'Infinite energy — running and using tools never exhaust the player.' },
   { key: 'devUnlimitedSeeds', label: 'Dev Mode: Unlimited Seeds', desc: 'Planting never consumes seeds from your backpack (and bot can auto-plant freely).' },

@@ -3,7 +3,7 @@ export class AudioManager {
     this.ctx = null;
     this.masterGain = null;
     this.noiseBuffer = null;
-    this.muted = false;
+    this.muted = true;
     this.unlocked = false;
 
     this.windGain = null;
@@ -33,12 +33,16 @@ export class AudioManager {
     this.unlocked = true;
   }
 
-  toggleMute() {
-    this.muted = !this.muted;
+  setMuted(muted) {
+    this.muted = Boolean(muted);
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.42, this.ctx.currentTime, 0.05);
     }
     return this.muted;
+  }
+
+  toggleMute() {
+    return this.setMuted(!this.muted);
   }
 
   _createNoiseBuffer(seconds) {

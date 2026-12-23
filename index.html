@@ -88,6 +88,20 @@
               <input type="checkbox" data-bot-setting="autoPlant" checked />
             </label>
             <label class="bot-setting-row">
+              <span>🌾 Crop to Plant</span>
+              <select id="bot-plant-crop" class="bot-select">
+                <option value="auto" selected>Auto (In-Season)</option>
+                <option value="turnip">Turnip</option>
+                <option value="carrot">Carrot</option>
+                <option value="potato">Potato</option>
+                <option value="strawberry">Strawberry</option>
+                <option value="tomato">Tomato</option>
+                <option value="corn">Corn</option>
+                <option value="cabbage">Cabbage</option>
+                <option value="pumpkin">Pumpkin</option>
+              </select>
+            </label>
+            <label class="bot-setting-row">
               <span>💧 Auto Water (Refills at Pond)</span>
               <input type="checkbox" data-bot-setting="autoWater" checked />
             </label>
@@ -151,7 +165,7 @@
         <button id="btn-shop" class="retro-btn small" title="Merchant & Upgrades (B)">🏪 Shop</button>
         <button id="btn-coop" class="retro-btn small" title="Online Co-op Lobby & QR">🌐</button>
         <button id="btn-options" class="retro-btn small" title="Performance & Options (O)">⚙️</button>
-        <button id="btn-audio" class="retro-btn small" title="Toggle Sound (M)">🔊</button>
+        <button id="btn-audio" class="retro-btn small" title="Toggle Sound (M)">🔇</button>
         <button id="btn-save" class="retro-btn small" title="Save Game">💾</button>
       </div>
     </div>
@@ -242,6 +256,24 @@
         <div class="modal-footer">
           <button id="btn-sleep-confirm" class="retro-btn primary">😴 Sleep Until Morning</button>
           <button class="retro-btn" data-close="sleep-modal">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pause Menu Modal -->
+  <div id="pause-modal" class="modal hidden" role="dialog" aria-label="Game Paused">
+    <div class="modal-window compact">
+      <div class="modal-header">
+        <h2>⏸️ Game Paused</h2>
+        <button class="close-btn" data-close="pause-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p>Time and actions are paused.</p>
+        <div class="modal-footer">
+          <button id="btn-pause-resume" class="retro-btn primary">▶ Resume</button>
+          <button id="btn-pause-options" class="retro-btn">⚙️ Options</button>
+          <button id="btn-pause-save" class="retro-btn">💾 Save</button>
         </div>
       </div>
     </div>

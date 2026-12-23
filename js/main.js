@@ -106,12 +106,21 @@ systems.options = gameOptions;
 player.setOptions(gameOptions);
 player.setBotSettings(botSettings);
 
+function syncAudioUI() {
+  const btn = document.getElementById('btn-audio');
+  if (btn) btn.textContent = audio.muted ? '🔇' : '🔊';
+}
+audio.setMuted(Boolean(gameOptions.soundMuted));
+syncAudioUI();
+
 ui.setCoopName(net.getUsername());
 ui.setPeerInfo(net.peer?.id || '--', net.rtt, net.serverRtt);
 
 ui.onOptionsChange = (newOpts) => {
   gameOptions = { ...newOpts };
   localStorage.setItem(OPTIONS_KEY, JSON.stringify(gameOptions));
+  audio.setMuted(Boolean(gameOptions.soundMuted));
+  syncAudioUI();
   applyRendererQuality();
   sceneWorld.applyOptions(gameOptions);
   player.setOptions(gameOptions);
@@ -267,12 +276,6 @@ document.addEventListener('fullscreenchange', () => {
   document.body.classList.toggle('is-fullscreen', isFs);
   if (isFs) requestWakeLock();
   else releaseWakeLock();
-});
-
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && document.fullscreenElement) {
-    requestWakeLock();
-  }
 });
 
 // 3. PeerJS Online Co-op Bindings
@@ -483,6 +486,7 @@ const botRecenterBtn = document.getElementById('btn-bot-recenter');
 const botGridSelect = document.getElementById('bot-grid-size');
 const botPlantGridSelect = document.getElementById('bot-plant-grid-size');
 const botWaterGridSelect = document.getElementById('bot-water-grid-size');
+const botPlantCropSelect = document.getElementById('bot-plant-crop');
 const botStatusText = document.getElementById('bot-status-text');
 const botSettingChecks = document.querySelectorAll('[data-bot-setting]');
 
@@ -501,6 +505,7 @@ function syncBotMenuUI() {
   botGridSelect.value = String(botSettings.gridSize);
   botPlantGridSelect.value = String(botSettings.plantGridSize ?? 3);
   botWaterGridSelect.value = String(botSettings.waterGridSize ?? 3);
+  if (botPlantCropSelect) botPlantCropSelect.value = botSettings.plantCrop || 'auto';
   botSettingChecks.forEach((cb) => {
     cb.checked = !!botSettings[cb.dataset.botSetting];
   });
@@ -557,6 +562,11 @@ botPlantGridSelect.addEventListener('change', (e) => {
 
 botWaterGridSelect.addEventListener('change', (e) => {
   botSettings.waterGridSize = parseInt(e.target.value, 10) || 3;
+  saveBotSettings();
+});
+
+botPlantCropSelect?.addEventListener('change', (e) => {
+  botSettings.plantCrop = e.target.value || 'auto';
   saveBotSettings();
 });
 
@@ -667,7 +677,11 @@ window.addEventListener('keydown', (e) => {
   if (!gameStarted) return;
 
   if (e.code === 'Escape') {
-    ui.closeAllModals();
+    if (ui.isAnyModalOpen()) {
+      ui.closeAllModals();
+    } else {
+      ui.openPauseModal();
+    }
     return;
   }
   if (e.code === 'KeyI' || e.code === 'Tab') {
@@ -689,7 +703,10 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyM') {
     const muted = audio.toggleMute();
-    document.getElementById('btn-audio').textContent = muted ? '🔇' : '🔊';
+    gameOptions.soundMuted = muted;
+    ui.options.soundMuted = muted;
+    localStorage.setItem(OPTIONS_KEY, JSON.stringify(gameOptions));
+    syncAudioUI();
     return;
   }
 
@@ -721,10 +738,6 @@ window.addEventListener('keydown', (e) => {
 
 window.addEventListener('keyup', (e) => {
   player.keys.delete(e.code);
-});
-
-window.addEventListener('blur', () => {
-  player.keys.clear();
 });
 
 renderer.domElement.addEventListener('pointermove', (e) => {
@@ -771,7 +784,7 @@ window.addEventListener('wheel', (e) => {
   ui.refreshHUD();
 });
 
-// 9. Main Animation Loop (THREE.Timer)
+// 9. Simulation Step, Background Ticker & Main Animation Loop
 const timer = new THREE.Timer();
 timer.connect(document);
 
@@ -780,6 +793,161 @@ let fpsFrames = 0;
 let fpsTimer = 0;
 let netSyncTimer = 0;
 let rainWaterTimer = 0;
+
+let bgWorker = null;
+let bgInterval = null;
+let lastBgTick = performance.now();
+let bgElapsed = 0;
+
+function stepSimulation(dt, elapsed, updateWorldVisuals = false) {
+  const modalsOpen = !gameStarted || ui.isAnyModalOpen();
+  if (!gameStarted) return;
+
+  player.update(dt, elapsed, camera, modalsOpen);
+
+  // Fast unreliable P2P position/animation broadcast (~14 Hz)
+  if (net.connected) {
+    netSyncTimer += dt;
+    if (netSyncTimer >= 0.07) {
+      netSyncTimer = 0;
+      net.sendPlayerState({
+        wx: player.wx,
+        wz: player.wz,
+        dir: player.dir,
+        animName: player.animName,
+        inInterior: player.inInterior,
+      });
+    }
+  }
+
+  if (!modalsOpen) {
+    systems.playtimeSeconds += dt;
+    systems.updateTime(dt, () => handleSleep(true));
+
+    const season = systems.getCurrentSeason();
+    systems.updateWeather(dt, season, (raining) => {
+      if (raining) {
+        const watered = worldState.waterAllFarmTiles((tile) => {
+          sceneWorld.paintTile(tile);
+          if (net.connected) {
+            net.sendWorldEvent({
+              kind: 'tile_update',
+              tile: worldState.exportTile(tile),
+            });
+          }
+        });
+        ui.toast(`🌧️ It started raining! ${watered > 0 ? `${watered} field(s) watered.` : 'Your fields will be watered.'}`, 'good');
+      } else {
+        ui.toast('☀️ The rain has cleared.');
+      }
+      ui.refreshHUD();
+    });
+
+    sceneWorld.setRaining(systems.isRaining && season.id !== 'winter');
+    if (systems.isRaining && season.id !== 'winter') {
+      rainWaterTimer += dt;
+      if (rainWaterTimer >= 1.5) {
+        rainWaterTimer = 0;
+        worldState.waterAllFarmTiles((tile) => {
+          sceneWorld.paintTile(tile);
+          if (net.connected) {
+            net.sendWorldEvent({
+              kind: 'tile_update',
+              tile: worldState.exportTile(tile),
+            });
+          }
+        });
+      }
+    }
+
+    worldState.updateWateredSeeds(dt, season.id, (tile) => {
+      sceneWorld.syncTileObject(tile);
+      sceneWorld.spawnParticles(tile.gx, tile.gz, 0x6ed15c, 4, 1.2, 0.2);
+      if (net.connected) {
+        net.sendWorldEvent({
+          kind: 'tile_update',
+          tile: worldState.exportTile(tile),
+        });
+      }
+    });
+    audio.updateAmbience(dt, systems.minutesOfDay / 60, season.id);
+  }
+
+  if (updateWorldVisuals) {
+    sceneWorld.update(dt, elapsed, player.wx, player.wz);
+  }
+
+  hudTick += dt;
+  if (hudTick >= 0.25) {
+    hudTick = 0;
+    ui.refreshHUD();
+    syncBotMenuUI();
+  }
+}
+
+function runBackgroundStep() {
+  if (!document.hidden || !gameStarted || !gameOptions.runInBackground) return;
+  const now = performance.now();
+  let rem = Math.min(1.0, Math.max(0, (now - lastBgTick) / 1000));
+  lastBgTick = now;
+  while (rem > 0.001) {
+    const step = Math.min(0.05, rem);
+    bgElapsed += step;
+    stepSimulation(step, bgElapsed, true);
+    rem -= step;
+  }
+}
+
+function startBackgroundTicker() {
+  if (bgWorker || bgInterval) return;
+  lastBgTick = performance.now();
+  bgElapsed = timer.getElapsed();
+  try {
+    const blob = new Blob(['setInterval(() => postMessage(0), 50);'], { type: 'application/javascript' });
+    const url = URL.createObjectURL(blob);
+    bgWorker = new Worker(url);
+    URL.revokeObjectURL(url);
+    bgWorker.onmessage = runBackgroundStep;
+  } catch {
+    bgInterval = setInterval(runBackgroundStep, 50);
+  }
+}
+
+function stopBackgroundTicker() {
+  if (bgWorker) {
+    bgWorker.terminate();
+    bgWorker = null;
+  }
+  if (bgInterval) {
+    clearInterval(bgInterval);
+    bgInterval = null;
+  }
+}
+
+window.addEventListener('blur', () => {
+  player.keys.clear();
+  if (gameStarted && !gameOptions.runInBackground && !ui.isAnyModalOpen()) {
+    ui.openPauseModal();
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    player.keys.clear();
+    if (gameStarted) {
+      if (gameOptions.runInBackground) {
+        startBackgroundTicker();
+      } else if (!ui.isAnyModalOpen()) {
+        ui.openPauseModal();
+      }
+    }
+  } else {
+    stopBackgroundTicker();
+    if (document.fullscreenElement) {
+      requestWakeLock();
+    }
+  }
+});
 
 renderer.setAnimationLoop(() => {
   timer.update();
@@ -794,85 +962,8 @@ renderer.setAnimationLoop(() => {
     fpsTimer = 0;
   }
 
-  const modalsOpen = !gameStarted || ui.isAnyModalOpen();
-
   if (gameStarted) {
-    player.update(dt, elapsed, camera, modalsOpen);
-
-    // Fast unreliable P2P position/animation broadcast (~14 Hz)
-    if (net.connected) {
-      netSyncTimer += dt;
-      if (netSyncTimer >= 0.07) {
-        netSyncTimer = 0;
-        net.sendPlayerState({
-          wx: player.wx,
-          wz: player.wz,
-          dir: player.dir,
-          animName: player.animName,
-          inInterior: player.inInterior,
-        });
-      }
-    }
-
-    if (!modalsOpen) {
-      systems.playtimeSeconds += dt;
-      systems.updateTime(dt, () => handleSleep(true));
-
-      const season = systems.getCurrentSeason();
-      systems.updateWeather(dt, season, (raining) => {
-        if (raining) {
-          const watered = worldState.waterAllFarmTiles((tile) => {
-            sceneWorld.paintTile(tile);
-            if (net.connected) {
-              net.sendWorldEvent({
-                kind: 'tile_update',
-                tile: worldState.exportTile(tile),
-              });
-            }
-          });
-          ui.toast(`🌧️ It started raining! ${watered > 0 ? `${watered} field(s) watered.` : 'Your fields will be watered.'}`, 'good');
-        } else {
-          ui.toast('☀️ The rain has cleared.');
-        }
-        ui.refreshHUD();
-      });
-
-      sceneWorld.setRaining(systems.isRaining && season.id !== 'winter');
-      if (systems.isRaining && season.id !== 'winter') {
-        rainWaterTimer += dt;
-        if (rainWaterTimer >= 1.5) {
-          rainWaterTimer = 0;
-          worldState.waterAllFarmTiles((tile) => {
-            sceneWorld.paintTile(tile);
-            if (net.connected) {
-              net.sendWorldEvent({
-                kind: 'tile_update',
-                tile: worldState.exportTile(tile),
-              });
-            }
-          });
-        }
-      }
-
-      worldState.updateWateredSeeds(dt, season.id, (tile) => {
-        sceneWorld.syncTileObject(tile);
-        sceneWorld.spawnParticles(tile.gx, tile.gz, 0x6ed15c, 4, 1.2, 0.2);
-        if (net.connected) {
-          net.sendWorldEvent({
-            kind: 'tile_update',
-            tile: worldState.exportTile(tile),
-          });
-        }
-      });
-      audio.updateAmbience(dt, systems.minutesOfDay / 60, season.id);
-    }
-
-    hudTick += dt;
-    if (hudTick >= 0.25) {
-      hudTick = 0;
-      ui.refreshHUD();
-      syncBotMenuUI();
-    }
+    stepSimulation(dt, elapsed, false);
   }
 
   const w = window.innerWidth;

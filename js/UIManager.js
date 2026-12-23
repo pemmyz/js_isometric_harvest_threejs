@@ -83,6 +83,8 @@ export class UIManager {
     document.getElementById('btn-audio').addEventListener('click', (e) => {
       const muted = this.audio.toggleMute();
       e.currentTarget.textContent = muted ? '🔇' : '🔊';
+      this.options.soundMuted = muted;
+      if (this.onOptionsChange) this.onOptionsChange(this.options);
     });
 
     document.getElementById('btn-save').addEventListener('click', () => {
@@ -92,6 +94,16 @@ export class UIManager {
     document.getElementById('btn-sleep-confirm').addEventListener('click', () => {
       this.closeAllModals();
       if (this.onSleepConfirm) this.onSleepConfirm();
+    });
+
+    document.getElementById('btn-pause-resume')?.addEventListener('click', () => {
+      this.closeAllModals();
+    });
+    document.getElementById('btn-pause-options')?.addEventListener('click', () => {
+      this.toggleOptions();
+    });
+    document.getElementById('btn-pause-save')?.addEventListener('click', () => {
+      if (this.onManualSave) this.onManualSave();
     });
 
     document.getElementById('btn-confirm-ok').addEventListener('click', () => {
@@ -284,6 +296,7 @@ export class UIManager {
       !document.getElementById('inventory-modal').classList.contains('hidden') ||
       !document.getElementById('shop-modal').classList.contains('hidden') ||
       !document.getElementById('sleep-modal').classList.contains('hidden') ||
+      !document.getElementById('pause-modal')?.classList.contains('hidden') ||
       !document.getElementById('coop-modal')?.classList.contains('hidden') ||
       !document.getElementById('options-modal').classList.contains('hidden') ||
       !document.getElementById('confirm-modal').classList.contains('hidden') ||
@@ -295,9 +308,15 @@ export class UIManager {
     document.getElementById('inventory-modal').classList.add('hidden');
     document.getElementById('shop-modal').classList.add('hidden');
     document.getElementById('sleep-modal').classList.add('hidden');
+    document.getElementById('pause-modal')?.classList.add('hidden');
     document.getElementById('coop-modal')?.classList.add('hidden');
     document.getElementById('options-modal').classList.add('hidden');
     document.getElementById('confirm-modal').classList.add('hidden');
+  }
+
+  openPauseModal() {
+    this.closeAllModals();
+    document.getElementById('pause-modal')?.classList.remove('hidden');
   }
 
   toggleInventory() {
