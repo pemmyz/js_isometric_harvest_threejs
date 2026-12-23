@@ -111,6 +111,7 @@ function syncAudioUI() {
   if (btn) btn.textContent = audio.muted ? '🔇' : '🔊';
 }
 audio.setMuted(Boolean(gameOptions.soundMuted));
+audio.setFocusMuted(document.hidden || !document.hasFocus());
 syncAudioUI();
 
 ui.setCoopName(net.getUsername());
@@ -926,14 +927,22 @@ function stopBackgroundTicker() {
 
 window.addEventListener('blur', () => {
   player.keys.clear();
+  audio.setFocusMuted(true);
   if (gameStarted && !gameOptions.runInBackground && !ui.isAnyModalOpen()) {
     ui.openPauseModal();
+  }
+});
+
+window.addEventListener('focus', () => {
+  if (!document.hidden) {
+    audio.setFocusMuted(false);
   }
 });
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     player.keys.clear();
+    audio.setFocusMuted(true);
     if (gameStarted) {
       if (gameOptions.runInBackground) {
         startBackgroundTicker();
@@ -942,6 +951,7 @@ document.addEventListener('visibilitychange', () => {
       }
     }
   } else {
+    audio.setFocusMuted(!document.hasFocus());
     stopBackgroundTicker();
     if (document.fullscreenElement) {
       requestWakeLock();

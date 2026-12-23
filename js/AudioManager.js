@@ -3,13 +3,27 @@ export class AudioManager {
     this.ctx = null;
     this.masterGain = null;
     this.noiseBuffer = null;
-    this.muted = true;
+    this.muted = false;
+    this.focusMuted = false;
     this.unlocked = false;
 
     this.windGain = null;
     this.ambienceTimer = 0;
     this.musicTimer = 1.5;
     this.musicStep = 0;
+  }
+
+  _isSilenced() {
+    return this.muted || this.focusMuted;
+  }
+
+  _applyGain() {
+    if (this.masterGain && this.ctx) {
+      const now = this.ctx.currentTime;
+      const silenced = this._isSilenced();
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setTargetAtTime(silenced ? 0 : 0.42, now, silenced ? 0.015 : 0.05);
+    }
   }
 
   unlock() {
@@ -25,7 +39,7 @@ export class AudioManager {
 
     this.ctx = new AudioCtx();
     this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.value = this.muted ? 0 : 0.42;
+    this.masterGain.gain.value = this._isSilenced() ? 0 : 0.42;
     this.masterGain.connect(this.ctx.destination);
 
     this.noiseBuffer = this._createNoiseBuffer(1.5);
@@ -35,10 +49,13 @@ export class AudioManager {
 
   setMuted(muted) {
     this.muted = Boolean(muted);
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.42, this.ctx.currentTime, 0.05);
-    }
+    this._applyGain();
     return this.muted;
+  }
+
+  setFocusMuted(muted) {
+    this.focusMuted = Boolean(muted);
+    this._applyGain();
   }
 
   toggleMute() {
@@ -79,7 +96,7 @@ export class AudioManager {
   }
 
   _tone(freq, duration, type = 'triangle', vol = 0.25, slideTo = null, delay = 0) {
-    if (!this.unlocked || this.muted || !this.ctx) return;
+    if (!this.unlocked || this._isSilenced() || !this.ctx) return;
     const now = this.ctx.currentTime + delay;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -101,7 +118,7 @@ export class AudioManager {
   }
 
   _noise(duration, filterFreq, vol = 0.2, delay = 0) {
-    if (!this.unlocked || this.muted || !this.ctx || !this.noiseBuffer) return;
+    if (!this.unlocked || this._isSilenced() || !this.ctx || !this.noiseBuffer) return;
     const now = this.ctx.currentTime + delay;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
@@ -123,7 +140,7 @@ export class AudioManager {
   }
 
   play(sfx) {
-    if (!this.unlocked || this.muted) return;
+    if (!this.unlocked || this._isSilenced()) return;
     switch (sfx) {
       case 'chop':
         this._tone(165, 0.11, 'triangle', 0.36, 75);
@@ -187,7 +204,7 @@ export class AudioManager {
   }
 
   updateAmbience(dt, hour, seasonId) {
-    if (!this.unlocked || this.muted || !this.ctx) return;
+    if (!this.unlocked || this._isSilenced() || !this.ctx) return;
 
     const isNight = hour >= 19 || hour < 6;
     if (this.windGain) {
