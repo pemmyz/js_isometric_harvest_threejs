@@ -276,19 +276,15 @@ export class PlayerController {
     const sel = this.systems.getSelectedItem();
     if (sel?.type === 'seed') {
       const pg = this.getGridPos();
-      const hereHasPlantable = this.actions
-        .getSeedPatchCoords(pg.gx, pg.gz, false)
-        .some(([tx, tz]) => this.actions.isSeedTilePlantable(this.world.getTile(tx, tz)));
-      if (hereHasPlantable) {
-        this.lastClickedTile = null;
-        this.sceneWorld.setFocusTile(0, 0, false);
-        this.actions.plantSeed(sel, this.world.getTile(pg.gx, pg.gz), false);
-        return;
-      }
-
       const center = this.actions.findBestSeedPatchCenter();
       if (!center) {
         this.actions.performPrimaryAction(false, false);
+        return;
+      }
+      if (center.gx === pg.gx && center.gz === pg.gz) {
+        this.lastClickedTile = null;
+        this.sceneWorld.setFocusTile(0, 0, false);
+        this.actions.plantSeed(sel, this.world.getTile(pg.gx, pg.gz), false);
         return;
       }
       this.lastClickedTile = { gx: center.gx, gz: center.gz };
@@ -454,7 +450,8 @@ export class PlayerController {
     }
 
     // Within reach and actionable -> execute immediately
-    if (dist <= 2.35 && actionable) {
+    const immediateReach = sel?.type === 'seed' ? 0.45 : 2.35;
+    if (dist <= immediateReach && actionable) {
       this.path = [];
       this.moveTarget = null;
       this.sceneWorld.setWalkMarker(0, 0, false);
@@ -464,7 +461,8 @@ export class PlayerController {
 
     // Run A* pathfinding
     const pg = this.getGridPos();
-    const path = this.world.findPathAStar(pg.gx, pg.gz, g.gx, g.gz, actionable);
+    const allowAdj = sel?.type === 'seed' ? !this.world.isWalkable(g.gx, g.gz) : actionable;
+    const path = this.world.findPathAStar(pg.gx, pg.gz, g.gx, g.gz, allowAdj);
 
     if (path && path.length > 0) {
       this.path = path;
@@ -653,7 +651,10 @@ export class PlayerController {
       const dz = this.moveTarget.wz - this.wz;
       const dist = Math.hypot(dx, dz);
 
-      const arriveDist = this.systems.getSelectedItem()?.type === 'seed' ? 0.35 : 1.55;
+      const arriveDist =
+        this.systems.getSelectedItem()?.type === 'seed' || this.moveTarget.requireCenter
+          ? 0.28
+          : 1.55;
       if (this.moveTarget.interactOnArrive && dist <= arriveDist) {
         const t = this.moveTarget;
         this.moveTarget = null;

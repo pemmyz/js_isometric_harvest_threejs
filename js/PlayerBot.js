@@ -158,6 +158,65 @@ export class PlayerBot {
     return null;
   }
 
+  _performSleep() {
+    this.returnPos = null;
+    this.player.path = [];
+    this.player.moveTarget = null;
+    this.sceneWorld.setWalkMarker(0, 0, false);
+    this.status = 'Sleeping until morning';
+    if (this.ui.onSleepConfirm) {
+      this.ui.onSleepConfirm();
+    }
+    this.actionCooldown = 0.8;
+  }
+
+  _tryNightSleep(pg) {
+    if (!this.settings.autoSleep || this.systems.minutesOfDay < 19.5 * 60) {
+      return false;
+    }
+
+    this.returnPos = null;
+
+    if (this.world.isNearCabin(pg.gx, pg.gz)) {
+      this._performSleep();
+      return true;
+    }
+
+    const cabinGx = this.world.cabinOrigin.gx;
+    const cabinGz = this.world.cabinOrigin.gz + 1;
+    const path = this.world.findPathAStar(pg.gx, pg.gz, cabinGx, cabinGz, true);
+
+    if (path && path.length > 0) {
+      const targetWorld = this.sceneWorld.gridToWorld(cabinGx, cabinGz);
+      this.status = 'Going home to sleep';
+      this.player.path = path;
+      this.player.moveTarget = {
+        wx: targetWorld.x,
+        wz: targetWorld.z,
+        gx: cabinGx,
+        gz: cabinGz,
+        interactOnArrive: true,
+        isBotTask: true,
+        isBotSleep: true,
+        stuckTimer: 0,
+      };
+      return true;
+    }
+
+    if (path && path.length === 0) {
+      this._performSleep();
+      return true;
+    }
+
+    const blocker = this._findBlockerTask(pg, cabinGx, cabinGz, 'Clearing path to cabin');
+    if (blocker) {
+      this._dispatchTask(blocker, null, pg, this.player, performance.now());
+      return true;
+    }
+
+    return false;
+  }
+
   findReachablePondRoute(pg, now) {
     const candidates = [];
     for (const tile of this.world.tiles) {
@@ -247,7 +306,106 @@ export class PlayerBot {
     return bestDrop;
   }
 
-  evaluateTile(tile, seedId, now) {
+  _getPatchStats(cx, cz, size, pred, now) {
+    const coords = this.actions.getPatchCoords(cx, cz, size, pred);
+    let matchCount = 0;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+
+    for (const [x, z] of coords) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+
+      const t = this.world.getTile(x, z);
+      const skip = this.skipTiles.get(`${x},${z}`);
+      if (t && pred(t) && !(skip && skip > now)) {
+        matchCount++;
+      }
+    }
+
+    let edgeFlush = 0;
+    if (size > 1 && coords.length > 0) {
+      for (let z = minZ - 1; z <= maxZ + 1; z++) {
+        for (let x = minX - 1; x <= maxX + 1; x++) {
+          if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) continue;
+          const t = this.world.getTile(x, z);
+          if (!t || !pred(t)) edgeFlush++;
+        }
+      }
+    }
+
+    return { coords, matchCount, edgeFlush };
+  }
+
+  _findBestPatchCenterForTile(tx, tz, size, pred, pg, now) {
+    if (size <= 1) {
+      return { gx: tx, gz: tz, matchCount: 1, coords: [[tx, tz]] };
+    }
+
+    const r = size === 3 ? 1 : Math.ceil(size / 2);
+    let best = null;
+
+    for (let dz = -r; dz <= r; dz++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const cx = tx + dx;
+        const cz = tz + dz;
+        if (!this.world.inBounds(cx, cz) || !this.world.isWalkable(cx, cz)) continue;
+
+        const skipUntil = this.skipTiles.get(`${cx},${cz}`);
+        if (skipUntil && skipUntil > now) continue;
+
+        const { coords, matchCount, edgeFlush } = this._getPatchStats(cx, cz, size, pred, now);
+        if (matchCount === 0) continue;
+        if (!coords.some(([x, z]) => x === tx && z === tz)) continue;
+
+        const centerTile = this.world.getTile(cx, cz);
+        const centerMatch = centerTile && pred(centerTile) ? 1 : 0;
+        const dist = Math.hypot(cx - pg.gx, cz - pg.gz);
+
+        if (
+          !best ||
+          matchCount > best.matchCount ||
+          (matchCount === best.matchCount && centerMatch > best.centerMatch) ||
+          (matchCount === best.matchCount && centerMatch === best.centerMatch && edgeFlush > best.edgeFlush) ||
+          (matchCount === best.matchCount && centerMatch === best.centerMatch && edgeFlush === best.edgeFlush && dist < best.dist)
+        ) {
+          best = { gx: cx, gz: cz, matchCount, centerMatch, edgeFlush, dist, coords };
+        }
+      }
+    }
+
+    return best || { gx: tx, gz: tz, matchCount: 1, coords: [[tx, tz]] };
+  }
+
+  _hasPendingWorkInLocalBox(cx, cz, radius) {
+    const cfg = this.settings;
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        const t = this.world.getTile(cx + dx, cz + dz);
+        if (!t || t.isPond || t.isCabin || t.isShippingBin) continue;
+        if (cfg.chopTrees && t.tree) return true;
+        if (cfg.mineRocks && t.rock) {
+          const reqTier = ROCK_TYPES[t.rock.type].minTier;
+          if (this.systems.toolTiers.pickaxe >= reqTier || this.player.options.devFreeMoney) return true;
+        }
+        if (cfg.clearProps && t.prop) return true;
+        if (
+          cfg.tillSoil &&
+          !t.tree && !t.rock && !t.crop && !t.decor &&
+          (t.state === TILE_STATE.UNTOUCHED || t.state === TILE_STATE.CLEARED || t.state === TILE_STATE.HARVESTED)
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  evaluateTile(tile, seedId, now, allowPartialFarm = false) {
     if (!tile || tile.isCabin || tile.isShippingBin || tile.isPond) return null;
     const skipUntil = this.skipTiles.get(`${tile.gx},${tile.gz}`);
     if (skipUntil && skipUntil > now) return null;
@@ -258,14 +416,51 @@ export class PlayerBot {
     if (cfg.autoHarvest && tile.crop && tile.crop.stage >= 4) {
       return { gx: tile.gx, gz: tile.gz, action: 'harvest', label: 'Harvesting crop' };
     }
+
+    // Plant dry/unseeded tiles before watering them so 3x3 areas are planted then watered
+    if (cfg.autoPlant && seedId && this.actions.isSeedTilePlantable(tile)) {
+      const size = this.actions.getPlantGridSize(true);
+      const isDryUnseeded = tile.state === TILE_STATE.HOED || tile.state === TILE_STATE.HARVESTED;
+      if (allowPartialFarm || size <= 1 || !cfg.tillSoil) {
+        return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: seedId, label: 'Planting seeds', patchSize: size, isPlant: true };
+      }
+      const patch = this._findBestPatchCenterForTile(
+        tile.gx,
+        tile.gz,
+        size,
+        (t) => this.actions.isSeedTilePlantable(t),
+        this.player.getGridPos(),
+        now
+      );
+      if (patch.matchCount >= size * size || !this._hasPendingWorkInLocalBox(patch.gx, patch.gz, 1)) {
+        return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: seedId, label: 'Planting seeds', patchSize: size, isPlant: true };
+      }
+      if (!isDryUnseeded) {
+        return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: seedId, label: 'Planting seeds', patchSize: size, isPlant: true };
+      }
+    }
+
     if (cfg.autoWater && !this.systems.isRaining && this.actions.isTileWaterable(tile)) {
-      return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'watering_can', label: 'Watering soil' };
+      const size = this.actions.getWaterGridSize(true);
+      const waitingForSeed = cfg.autoPlant && seedId && this.actions.isSeedTilePlantable(tile);
+      if (!waitingForSeed) {
+        if (allowPartialFarm || size <= 1 || !cfg.tillSoil) {
+          return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'watering_can', label: 'Watering soil', patchSize: size, isWater: true };
+        }
+        const patch = this._findBestPatchCenterForTile(
+          tile.gx,
+          tile.gz,
+          size,
+          (t) => this.actions.isTileWaterable(t),
+          this.player.getGridPos(),
+          now
+        );
+        if (patch.matchCount >= size * size || !this._hasPendingWorkInLocalBox(patch.gx, patch.gz, 1)) {
+          return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'watering_can', label: 'Watering soil', patchSize: size, isWater: true };
+        }
+      }
     }
-    if (cfg.autoPlant && seedId && !tile.crop &&
-      (tile.state === TILE_STATE.HOED || tile.state === TILE_STATE.HARVESTED || tile.state === TILE_STATE.WATERED)
-    ) {
-      return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: seedId, label: 'Planting seeds' };
-    }
+
     if (cfg.chopTrees && tile.tree) {
       return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'axe', label: 'Chopping tree' };
     }
@@ -278,16 +473,27 @@ export class PlayerBot {
     if (cfg.clearProps && tile.prop) {
       return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'axe', label: 'Clearing brush' };
     }
-    if (cfg.tillSoil && !tile.tree && !tile.rock && !tile.crop && !tile.decor &&
+    if (
+      cfg.tillSoil &&
+      !tile.tree && !tile.rock && !tile.crop && !tile.decor &&
       (tile.state === TILE_STATE.UNTOUCHED || tile.state === TILE_STATE.CLEARED || tile.state === TILE_STATE.HARVESTED)
     ) {
       return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'hoe', label: 'Tilling farmland' };
     }
 
+    if (allowPartialFarm) {
+      if (cfg.autoPlant && seedId && this.actions.isSeedTilePlantable(tile)) {
+        return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: seedId, label: 'Planting seeds', patchSize: this.actions.getPlantGridSize(true), isPlant: true };
+      }
+      if (cfg.autoWater && !this.systems.isRaining && this.actions.isTileWaterable(tile)) {
+        return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'watering_can', label: 'Watering soil', patchSize: this.actions.getWaterGridSize(true), isWater: true };
+      }
+    }
+
     return null;
   }
 
-  scanCircle(center, maxRadius, pg, seedId, now) {
+  scanCircle(center, maxRadius, pg, seedId, now, allowPartialFarm = false) {
     const bounded = Number.isFinite(maxRadius);
     const rCeil = bounded ? Math.ceil(maxRadius) : WORLD_SIZE;
     const minX = Math.max(0, Math.floor(center.gx - rCeil));
@@ -307,7 +513,7 @@ export class PlayerBot {
         if (d2 > maxR2) continue;
 
         const tile = this.world.getTile(tx, tz);
-        const task = this.evaluateTile(tile, seedId, now);
+        const task = this.evaluateTile(tile, seedId, now, allowPartialFarm);
         if (!task) continue;
 
         // Clear concentric circle rings outward from the starting spot;
@@ -323,14 +529,42 @@ export class PlayerBot {
       }
     }
 
+    if (!bestTask && !allowPartialFarm) {
+      return this.scanCircle(center, maxRadius, pg, seedId, now, true);
+    }
+
+    // Center 3x3/6x6 planting & watering on the middle of the area so full patches are covered cleanly
+    if (bestTask && bestTask.patchSize > 1) {
+      const pred = bestTask.isPlant
+        ? (t) => this.actions.isSeedTilePlantable(t)
+        : (t) => this.actions.isTileWaterable(t);
+      const patch = this._findBestPatchCenterForTile(bestTask.gx, bestTask.gz, bestTask.patchSize, pred, pg, now);
+      bestTask.gx = patch.gx;
+      bestTask.gz = patch.gz;
+      bestTask.requireCenter = true;
+      bestTask.neededWater = bestTask.isWater ? patch.matchCount : 0;
+    }
+
     return bestTask;
   }
 
   executeArrival(t) {
+    if (t.isBotSleep) {
+      const pg = this.player.getGridPos();
+      if (this.world.isNearCabin(pg.gx, pg.gz)) {
+        this._performSleep();
+      } else {
+        this.actionCooldown = 0.1;
+      }
+      return;
+    }
+
     if (t.isBotReturn) {
       this.returnPos = null;
-      const tile = this.world.getTile(t.gx, t.gz);
-      if (t.resumeWater && !this.systems.isRaining && this.actions.isTileWaterable(tile) && this.systems.waterLevel > 0) {
+      const patchNeedsWater = this.actions
+        .getWaterPatchCoords(t.gx, t.gz, true)
+        .some(([tx, tz]) => this.actions.isTileWaterable(this.world.getTile(tx, tz)));
+      if (t.resumeWater && !this.systems.isRaining && patchNeedsWater && this.systems.waterLevel > 0) {
         this.selectTool('watering_can');
         this.player.hoveredTile = { gx: t.gx, gz: t.gz };
         this.actions.performPrimaryAction(true, true);
@@ -372,21 +606,29 @@ export class PlayerBot {
     const now = performance.now();
     const pg = p.getGridPos();
     const cfg = this.settings;
+
+    if (this._tryNightSleep(pg)) {
+      return;
+    }
+
     const seedId = cfg.autoPlant ? this.findInSeasonSeedId() : null;
 
-    // After refilling water, walk back to where the bot left off before scanning near the pond
+    // After refilling water, walk back to the exact patch center to water it
     if (this.returnPos && this.systems.waterLevel > 0) {
       const ret = this.returnPos;
-      const targetTile = this.world.getTile(ret.targetGx, ret.targetGz);
-      const canResumeWater = !this.systems.isRaining && this.actions.isTileWaterable(targetTile);
+      const patchNeedsWater = this.actions
+        .getWaterPatchCoords(ret.targetGx, ret.targetGz, true)
+        .some(([tx, tz]) => this.actions.isTileWaterable(this.world.getTile(tx, tz)));
+      const canResumeWater = !this.systems.isRaining && patchNeedsWater;
       let returnGx = canResumeWater ? ret.targetGx : ret.gx;
       let returnGz = canResumeWater ? ret.targetGz : ret.gz;
       let resumeWater = canResumeWater;
+      const requireCenter = canResumeWater && Boolean(ret.requireCenter);
 
       const returnWorld = this.sceneWorld.gridToWorld(returnGx, returnGz);
       const distReturn = Math.hypot(returnWorld.x - p.wx, returnWorld.z - p.wz);
 
-      if (distReturn <= 2.1) {
+      if (distReturn <= (requireCenter ? 0.28 : 2.1)) {
         this.executeArrival({
           gx: returnGx,
           gz: returnGz,
@@ -396,7 +638,8 @@ export class PlayerBot {
         return;
       }
 
-      let path = this.world.findPathAStar(pg.gx, pg.gz, returnGx, returnGz, true);
+      const allowAdj = requireCenter ? !this.world.isWalkable(returnGx, returnGz) : true;
+      let path = this.world.findPathAStar(pg.gx, pg.gz, returnGx, returnGz, allowAdj);
       if (!path && (returnGx !== ret.gx || returnGz !== ret.gz)) {
         returnGx = ret.gx;
         returnGz = ret.gz;
@@ -417,6 +660,7 @@ export class PlayerBot {
           isBotTask: true,
           isBotReturn: true,
           resumeWater,
+          requireCenter,
           stuckTimer: 0,
         };
         return;
@@ -470,26 +714,33 @@ export class PlayerBot {
     }
 
     let refillPath = null;
-    if (bestTask.tool === 'watering_can' && this.systems.waterLevel <= 0) {
-      if (!this.returnPos) {
-        this.returnPos = {
-          gx: pg.gx,
-          gz: pg.gz,
-          targetGx: bestTask.gx,
-          targetGz: bestTask.gz,
-        };
-      }
-      const route = this.findReachablePondRoute(pg, now);
-      if (!route) {
-        this.status = 'Waiting (no path to pond)';
-        this.actionCooldown = 0.6;
-        return;
-      }
-      if (route.blocker) {
-        bestTask = route.blocker;
-      } else {
-        refillPath = route.path;
-        bestTask = { gx: route.pond.gx, gz: route.pond.gz, action: 'tool', tool: 'watering_can', label: 'Refilling water' };
+    if (bestTask.tool === 'watering_can') {
+      const canTier = this.systems.toolTiers.watering_can || 1;
+      const waterCap = TOOL_TIERS[canTier].waterCap;
+      const minNeeded = Math.min(bestTask.neededWater || 1, waterCap);
+
+      if (this.systems.waterLevel < minNeeded) {
+        if (!this.returnPos) {
+          this.returnPos = {
+            gx: bestTask.gx,
+            gz: bestTask.gz,
+            targetGx: bestTask.gx,
+            targetGz: bestTask.gz,
+            requireCenter: Boolean(bestTask.requireCenter),
+          };
+        }
+        const route = this.findReachablePondRoute(pg, now);
+        if (!route) {
+          this.status = 'Waiting (no path to pond)';
+          this.actionCooldown = 0.6;
+          return;
+        }
+        if (route.blocker) {
+          bestTask = route.blocker;
+        } else {
+          refillPath = route.path;
+          bestTask = { gx: route.pond.gx, gz: route.pond.gz, action: 'tool', tool: 'watering_can', label: 'Refilling water' };
+        }
       }
     }
 
@@ -515,8 +766,9 @@ export class PlayerBot {
 
     const targetWorld = this.sceneWorld.gridToWorld(bestTask.gx, bestTask.gz);
     const distWorld = Math.hypot(targetWorld.x - p.wx, targetWorld.z - p.wz);
+    const arriveReach = bestTask.requireCenter ? 0.28 : bestTask.action === 'collect' ? 1.5 : 2.1;
 
-    if (distWorld <= (bestTask.action === 'collect' ? 1.5 : 2.1)) {
+    if (distWorld <= arriveReach) {
       p.hoveredTile = { gx: bestTask.gx, gz: bestTask.gz };
       this.executeArrival({
         gx: bestTask.gx,
@@ -527,7 +779,8 @@ export class PlayerBot {
         dropUid: bestTask.dropUid,
       });
     } else {
-      const path = precomputedPath ?? this.world.findPathAStar(pg.gx, pg.gz, bestTask.gx, bestTask.gz, true);
+      const allowAdj = bestTask.requireCenter ? !this.world.isWalkable(bestTask.gx, bestTask.gz) : true;
+      const path = precomputedPath ?? this.world.findPathAStar(pg.gx, pg.gz, bestTask.gx, bestTask.gz, allowAdj);
       if (path && path.length > 0) {
         p.path = path;
       } else if (path && path.length === 0) {
@@ -558,6 +811,7 @@ export class PlayerBot {
         gz: bestTask.gz,
         interactOnArrive: true,
         isBotTask: true,
+        requireCenter: Boolean(bestTask.requireCenter),
         isBotCollect: bestTask.action === 'collect',
         dropUid: bestTask.dropUid,
         botAction: bestTask.action,

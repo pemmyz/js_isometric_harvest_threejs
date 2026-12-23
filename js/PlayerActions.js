@@ -154,17 +154,9 @@ export class PlayerActions {
 
   findBestSeedPatchCenter() {
     const pg = this.player.getGridPos();
-    const hasPlantable = (gx, gz) =>
-      this.getSeedPatchCoords(gx, gz, false).some(([tx, tz]) =>
-        this.isSeedTilePlantable(this.world.getTile(tx, tz))
-      );
-
-    // If the player is already in/near a plantable patch, drop centered on the player
-    if (hasPlantable(pg.gx, pg.gz)) return pg;
-
-    // Otherwise walk to the tile whose patch has the most plantable tiles
     let best = null;
     let bestCount = 0;
+    let bestCenterMatch = -1;
     let bestDist = Infinity;
     const radius = 5;
 
@@ -172,15 +164,22 @@ export class PlayerActions {
       for (let dx = -radius; dx <= radius; dx++) {
         const tx = pg.gx + dx;
         const tz = pg.gz + dz;
-        if (!this.world.inBounds(tx, tz)) continue;
+        if (!this.world.inBounds(tx, tz) || !this.world.isWalkable(tx, tz)) continue;
         let count = 0;
         for (const [cx, cz] of this.getSeedPatchCoords(tx, tz, false)) {
           if (this.isSeedTilePlantable(this.world.getTile(cx, cz))) count++;
         }
         if (count === 0) continue;
+
+        const centerMatch = this.isSeedTilePlantable(this.world.getTile(tx, tz)) ? 1 : 0;
         const d = Math.hypot(dx, dz);
-        if (count > bestCount || (count === bestCount && d < bestDist)) {
+        if (
+          count > bestCount ||
+          (count === bestCount && centerMatch > bestCenterMatch) ||
+          (count === bestCount && centerMatch === bestCenterMatch && d < bestDist)
+        ) {
           bestCount = count;
+          bestCenterMatch = centerMatch;
           bestDist = d;
           best = { gx: tx, gz: tz };
         }

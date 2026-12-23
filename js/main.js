@@ -15,7 +15,7 @@ const BOT_SETTINGS_KEY = 'forest_furrows_bot_settings_v1';
 function loadOptions() {
   try {
     const raw = localStorage.getItem(OPTIONS_KEY);
-    return raw ? { ...DEFAULT_OPTIONS, ...JSON.parse(raw) } : { ...DEFAULT_OPTIONS };
+    return raw ? { ...DEFAULT_OPTIONS, ...JSON.parse(raw), botMode: false } : { ...DEFAULT_OPTIONS };
   } catch {
     return { ...DEFAULT_OPTIONS };
   }
@@ -611,6 +611,7 @@ ui.onManualSave = () => {
 // 6. Title Screen Save Slots (5 Local Slots)
 ui.onSelectNewSlot = (slotIdx) => {
   audio.unlock();
+  setBotModeEnabled(false);
   worldState.activeSlot = slotIdx;
   worldState.generateNewWorld();
   systems.resetNewGame();

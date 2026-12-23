@@ -389,6 +389,7 @@ export const DEFAULT_BOT_SETTINGS = {
   autoPlant: true,
   autoWater: true,
   autoCollect: true,
+  autoSleep: true,
   continuousMode: true,
   gridSize: 6, // 4, 6, 8, 12, or 0 for Full Map
   plantGridSize: 3, // 1, 3, or 6
