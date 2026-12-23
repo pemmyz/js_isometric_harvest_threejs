@@ -27,8 +27,8 @@ export class SceneWorld {
     this.matCache = new Map();
     this.geoCache = new Map();
 
-    // Spatial chunks (9x9 chunks of 8x8 tiles)
-    this.chunkSize = 8;
+    // Spatial chunks (18x18 chunks of 4x4 tiles)
+    this.chunkSize = 4;
     this.chunkGroups = new Map();
     this.activeTrees = new Set();
 
@@ -1228,15 +1228,24 @@ export class SceneWorld {
       this.walkMarker.scale.set(pulse, 1, pulse);
     }
 
-    // 1. Spatial Chunk Distance Culling
+    // 1. Spatial Chunk Distance Culling (isometric screen-aligned with outer pre-load buffer)
     if (this.options.chunkCulling) {
       const halfSpan = this.chunkSize * 0.5;
+      const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+      const viewSize = 7.8;
+      const maxCamX = viewSize * aspect + halfSpan * 1.42 + 2.5;
+      const minCamY = -(viewSize + halfSpan * 0.85 + 5.1); // extra bottom margin for tall tree crowns
+      const maxCamY = viewSize + halfSpan * 0.85 + 2.5;
+
       for (const grp of this.chunkGroups.values()) {
-        const centerWx = grp.userData.cx * this.chunkSize + halfSpan - HALF_WORLD;
-        const centerWz = grp.userData.cz * this.chunkSize + halfSpan - HALF_WORLD;
+        const dx = grp.userData.cx * this.chunkSize + halfSpan - HALF_WORLD - playerWx;
+        const dz = grp.userData.cz * this.chunkSize + halfSpan - HALF_WORLD - playerWz;
+        const camX = (dx - dz) * 0.7071;
+        const camY = -(dx + dz) * 0.4204;
         grp.visible =
-          Math.abs(centerWx - playerWx) <= 17 &&
-          Math.abs(centerWz - playerWz) <= 17;
+          Math.abs(camX) <= maxCamX &&
+          camY >= minCamY &&
+          camY <= maxCamY;
       }
     }
 
