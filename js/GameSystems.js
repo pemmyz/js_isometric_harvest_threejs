@@ -347,7 +347,10 @@ export class GameSystems {
 
   upgradeTool(toolId) {
     const currentTier = this.toolTiers[toolId];
-    if (!currentTier || currentTier >= 4) return { ok: false, msg: 'Already at max Steel tier!' };
+    const maxTier = toolId === 'watering_can' ? 5 : 4;
+    if (!currentTier || currentTier >= maxTier) {
+      return { ok: false, msg: `Already at max ${TOOL_TIERS[maxTier].name} tier!` };
+    }
     const nextTier = currentTier + 1;
     const recipe = UPGRADE_RECIPES[nextTier];
     const free = !!this.options?.devFreeMoney;

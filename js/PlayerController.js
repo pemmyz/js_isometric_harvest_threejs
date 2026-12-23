@@ -557,7 +557,11 @@ export class PlayerController {
 
     // Handle Cozy Cabin Interior separately
     if (this.inInterior) {
-      if (this.options.botMode) this.bot.status = 'Paused (inside cabin)';
+      if (this.options.botMode) {
+        if (!this.bot.updateInterior()) {
+          this.bot.status = 'Paused (inside cabin)';
+        }
+      }
       this._updateInterior(dt);
       this.sceneWorld.updatePlayer2Visual(false);
       return;
@@ -794,6 +798,14 @@ export class PlayerController {
         }
         if (arriveAction === 'desk') {
           this.ui.openShop('buy');
+          return;
+        }
+        if (arriveAction === 'bot_bed') {
+          this.bot.onArriveBed();
+          return;
+        }
+        if (arriveAction === 'bot_exit') {
+          this.bot.onArriveExit();
           return;
         }
       } else {

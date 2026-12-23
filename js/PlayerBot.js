@@ -16,6 +16,7 @@ export class PlayerBot {
     this.settings = { ...DEFAULT_BOT_SETTINGS };
     this.center = null; // Exact starting tile; bot clears an expanding circle around it
     this.returnPos = null; // Saved spot to return to after refilling water at the pond
+    this.sleepPhase = 'none'; // 'none' | 'to_bed' | 'to_exit'
     this.actionCooldown = 0;
     this.status = 'Off';
     this.skipTiles = new Map();
@@ -38,9 +39,11 @@ export class PlayerBot {
     } else if (!enabled && prevEnabled) {
       this.center = null;
       this.returnPos = null;
+      this.sleepPhase = 'none';
       this.skipTiles.clear();
       this.player.path = [];
       this.player.moveTarget = null;
+      this.player.interiorTarget = null;
       this.status = 'Off';
       this.sceneWorld.setWalkMarker(0, 0, false);
       this.ui.toast('Bot Mode OFF.');
@@ -72,6 +75,7 @@ export class PlayerBot {
 
   reset() {
     this.returnPos = null;
+    this.sleepPhase = 'none';
     this.skipTiles.clear();
     if (this.player.options.botMode) this.center = null;
   }
@@ -158,16 +162,87 @@ export class PlayerBot {
     return null;
   }
 
-  _performSleep() {
+  _enterHouseToSleep() {
     this.returnPos = null;
     this.player.path = [];
     this.player.moveTarget = null;
     this.sceneWorld.setWalkMarker(0, 0, false);
-    this.status = 'Sleeping until morning';
+    this.sleepPhase = 'to_bed';
+    this.status = 'Entering cabin to sleep';
+    this.player.enterInterior();
+    this.actionCooldown = 0.25;
+  }
+
+  onArriveBed() {
+    this.status = 'Sleeping in bed';
     if (this.ui.onSleepConfirm) {
       this.ui.onSleepConfirm();
     }
-    this.actionCooldown = 0.8;
+    this.sleepPhase = 'to_exit';
+    this.actionCooldown = 0.6;
+  }
+
+  onArriveExit() {
+    this.sleepPhase = 'none';
+    this.player.exitInterior();
+    this.status = 'Resuming farm work';
+    this.actionCooldown = 0.2;
+  }
+
+  updateInterior() {
+    const p = this.player;
+
+    if (this.sleepPhase === 'none') {
+      if (this.settings.autoSleep && this.systems.minutesOfDay >= 19.5 * 60) {
+        this.sleepPhase = 'to_bed';
+      } else {
+        return false;
+      }
+    }
+
+    if (this.actionCooldown > 0) return true;
+
+    // If midnight faint already advanced to morning while inside, head back out
+    if (this.sleepPhase === 'to_bed' && this.systems.minutesOfDay < 19.5 * 60) {
+      this.sleepPhase = 'to_exit';
+    }
+
+    if (this.sleepPhase === 'to_bed') {
+      this.status = 'Walking to bed';
+      if (!p.interiorTarget) {
+        const distBed = Math.hypot(p.wx + 1.0, p.wz + 0.9);
+        const nearBed = Math.hypot(p.wx + 2.2, p.wz + 0.9) < 1.55;
+        if (distBed <= 0.25 || nearBed) {
+          this.onArriveBed();
+        } else if (p.wx < -1.35 && p.wz > -0.25) {
+          p.interiorTarget = { wx: 0, wz: 0.4, onArrive: null, stuckTimer: 0 };
+          this.sceneWorld.setWalkMarker(0, 0.4, true);
+        } else {
+          p.interiorTarget = { wx: -1.0, wz: -0.9, onArrive: 'bot_bed', stuckTimer: 0 };
+          this.sceneWorld.setWalkMarker(-1.0, -0.9, true);
+        }
+      }
+      return true;
+    }
+
+    if (this.sleepPhase === 'to_exit') {
+      this.status = 'Leaving cabin to resume work';
+      if (!p.interiorTarget) {
+        const distExit = Math.hypot(p.wx, p.wz - 2.2);
+        if (distExit <= 0.28) {
+          this.onArriveExit();
+        } else if (p.wx < -1.35 && p.wz < -0.25) {
+          p.interiorTarget = { wx: 0, wz: 0.4, onArrive: null, stuckTimer: 0 };
+          this.sceneWorld.setWalkMarker(0, 0.4, true);
+        } else {
+          p.interiorTarget = { wx: 0, wz: 2.2, onArrive: 'bot_exit', stuckTimer: 0 };
+          this.sceneWorld.setWalkMarker(0, 2.2, true);
+        }
+      }
+      return true;
+    }
+
+    return false;
   }
 
   _tryNightSleep(pg) {
@@ -178,7 +253,7 @@ export class PlayerBot {
     this.returnPos = null;
 
     if (this.world.isNearCabin(pg.gx, pg.gz)) {
-      this._performSleep();
+      this._enterHouseToSleep();
       return true;
     }
 
@@ -204,7 +279,7 @@ export class PlayerBot {
     }
 
     if (path && path.length === 0) {
-      this._performSleep();
+      this._enterHouseToSleep();
       return true;
     }
 
@@ -552,7 +627,7 @@ export class PlayerBot {
     if (t.isBotSleep) {
       const pg = this.player.getGridPos();
       if (this.world.isNearCabin(pg.gx, pg.gz)) {
-        this._performSleep();
+        this._enterHouseToSleep();
       } else {
         this.actionCooldown = 0.1;
       }

@@ -182,12 +182,14 @@ export const TOOL_TIERS = {
   2: { name: 'Copper', color: '#d47f45', power: 3, actionLock: 0.25, aoe: [[0, 0], [1, 0]], waterCap: 24, energyCost: 3 },
   3: { name: 'Iron',   color: '#b4c0cc', power: 6, actionLock: 0.18, aoe: [[0, 0], [1, 0], [-1, 0]], waterCap: 40, energyCost: 2 },
   4: { name: 'Steel',  color: '#78b8e6', power: 12, actionLock: 0.12, aoe: [[-1, -1], [0, -1], [1, -1], [-1, 0], [0, 0], [1, 0], [-1, 1], [0, 1], [1, 1]], waterCap: 64, energyCost: 2 },
+  5: { name: 'Crystal', color: '#4ee6f5', power: 16, actionLock: 0.1, aoe: [[-1, -1], [0, -1], [1, -1], [-1, 0], [0, 0], [1, 0], [-1, 1], [0, 1], [1, 1]], waterCap: 256, energyCost: 1 },
 };
 
 export const UPGRADE_RECIPES = {
   2: { gold: 180, wood: 25, stone: 15, ore: 0, label: 'Copper Upgrade' },
   3: { gold: 450, wood: 45, stone: 35, ore: 5, label: 'Iron Upgrade' },
   4: { gold: 950, wood: 75, stone: 60, ore: 14, label: 'Steel Upgrade' },
+  5: { gold: 1800, wood: 100, stone: 80, ore: 25, label: 'Crystal Upgrade' },
 };
 
 export const BACKPACK_UPGRADES = [

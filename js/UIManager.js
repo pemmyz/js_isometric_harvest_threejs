@@ -864,8 +864,9 @@ export class UIManager {
       for (const toolId of ['axe', 'pickaxe', 'hoe', 'watering_can']) {
         const curTier = this.systems.toolTiers[toolId];
         const def = ITEMS[toolId];
-        const nextTier = curTier + 1;
-        const recipe = UPGRADE_RECIPES[nextTier];
+        const maxTier = toolId === 'watering_can' ? 5 : 4;
+        const nextTier = curTier < maxTier ? curTier + 1 : null;
+        const recipe = nextTier ? UPGRADE_RECIPES[nextTier] : null;
 
         const row = document.createElement('div');
         row.className = 'shop-row';
@@ -877,7 +878,7 @@ export class UIManager {
               <div class="shop-item-desc">${
                 recipe
                   ? `Next: ${TOOL_TIERS[nextTier].name} — ${recipe.gold}G, ${recipe.wood} Wood, ${recipe.stone} Stone${recipe.ore ? `, ${recipe.ore} Ore` : ''}`
-                  : 'Maximum Steel Tier Reached!'
+                  : `Maximum ${TOOL_TIERS[curTier].name} Tier Reached!`
               }</div>
             </div>
           </div>
