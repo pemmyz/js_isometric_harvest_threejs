@@ -375,7 +375,7 @@ export const DEFAULT_OPTIONS = {
   fastShadowMap: true,
   skipDistantSway: true,
   particleLimitOpt: true,
-  runInBackground: false,
+  runInBackground: true,
   soundMuted: false,
   devFreeMoney: false,
   devNoTired: false,
