@@ -4,9 +4,9 @@
 
 ## Play it now: https://pemmyz.github.io/js_isometric_harvest_threejs/
 
-# 🌲 Dickmans Harvest
+# 🌲 Dickman Harvest
 
-# DICKMANS HARVEST -- Isometric 3D Forest Survival & Farming
+# DICKMAN HARVEST -- Isometric 3D Forest Survival & Farming
 
 [![Three.js](https://img.shields.io/badge/Three.js-0.187.0-black?style=flat&logo=three.js)](https://threejs.org/)
 [![PeerJS](https://img.shields.io/badge/PeerJS-1.5.5-00b894?style=flat)](https://peerjs.com/)
@@ -242,7 +242,7 @@ your tools, and explore cozy cabin life solo or with a partner!
 The project uses standard, zero-build ES6 modules.
 
 ``` text
-dickmans-harvest/
+js_isometric_harvest_threejs/
 ├── index.html               # HTML shell, HUD, modals, CDN import map
 ├── styles/
 │   └── main.css             # Retro wood-and-parchment UI and responsive HUD
