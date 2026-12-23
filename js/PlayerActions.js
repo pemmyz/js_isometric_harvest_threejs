@@ -1,3 +1,5 @@
+// --- PlayerActions.js ---
+
 import {
   CROPS,
   ROCK_TYPES,
@@ -406,6 +408,7 @@ export class PlayerActions {
       }
 
       let wateredAny = false;
+      const wateredTiles = [];
       const waterCoords = this.getWaterPatchCoords(target.gx, target.gz, isBotAction);
       for (const [tx, tz] of waterCoords) {
         if (this.systems.waterLevel <= 0) break;
@@ -421,11 +424,12 @@ export class PlayerActions {
         this.systems.waterLevel--;
         this.sceneWorld.paintTile(t);
         this.sceneWorld.spawnParticles(t.gx, t.gz, 0x5cc4ff, 6, 1.5, 0.25);
-        p.emitTileUpdate(t);
+        wateredTiles.push(t);
         wateredAny = true;
       }
 
       if (wateredAny) {
+        p.emitTileUpdates(wateredTiles);
         this.systems.consumeEnergy(stats.energyCost);
         this.audio.play('water');
         p.actionLock = stats.actionLock;
@@ -562,6 +566,7 @@ export class PlayerActions {
 
     if (toolId === 'hoe') {
       let hoedAny = false;
+      const hoedTiles = [];
       for (const [ox, oz] of stats.aoe) {
         const t = this.world.getTile(target.gx + ox, target.gz + oz);
         if (!t || t.isPond || t.isCabin || t.isShippingBin || t.tree || t.rock || t.crop || t.decor) {
@@ -576,11 +581,12 @@ export class PlayerActions {
           t.state = TILE_STATE.HOED;
           this.sceneWorld.syncTileObject(t);
           this.sceneWorld.spawnParticles(t.gx, t.gz, 0x6e4a29, 5, 1.8, 0.15);
-          p.emitTileUpdate(t);
+          hoedTiles.push(t);
           hoedAny = true;
         }
       }
       if (hoedAny) {
+        p.emitTileUpdates(hoedTiles);
         this.systems.consumeEnergy(stats.energyCost);
         this.audio.play('hoe');
         p.actionLock = stats.actionLock;
@@ -610,6 +616,7 @@ export class PlayerActions {
     if (!unlimitedSeeds && !this.systems.consumeItem(seedItem.id, 1)) return;
 
     let planted = 0;
+    const updatedTiles = [];
 
     for (const t of plantable) {
       const wasWatered = t.state === TILE_STATE.WATERED;
@@ -619,19 +626,23 @@ export class PlayerActions {
         stage: 0,
         progressDays: 0,
         wateredToday: wasWatered,
-        sproutTimer: 0,
+        sproutTimer: -planted * 0.15,
         daysPlanted: 0,
         wateredDays: 0,
         outOfSeasonExtra: inSeason ? 0 : 1,
         fullyGrown: false,
       };
       t.state = wasWatered ? TILE_STATE.WATERED : TILE_STATE.PLANTED;
-      this.sceneWorld.syncTileObject(t);
-      if (planted < 18) {
+      this.sceneWorld.syncTileObject(t, false);
+      if (planted < 18 && planted % 3 === 0) {
         this.sceneWorld.spawnParticles(t.gx, t.gz, 0xffe44d, 2, 1.0, 0.08);
       }
-      p.emitTileUpdate(t);
+      updatedTiles.push(t);
       planted++;
+    }
+
+    if (updatedTiles.length > 0) {
+      p.emitTileUpdates(updatedTiles);
     }
 
     if (planted > 0) {

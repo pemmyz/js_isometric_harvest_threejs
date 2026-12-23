@@ -1,3 +1,5 @@
+// --- WorldState.js ---
+
 import {
   CROPS,
   ROCK_TYPES,
@@ -547,6 +549,7 @@ export class WorldState {
   }
 
   updateWateredSeeds(dt, seasonId, onSprout) {
+    let sproutedThisTick = 0;
     for (const tile of this.tiles) {
       if (!tile.crop || tile.crop.stage !== 0) continue;
       if (!tile.crop.wateredToday && tile.state !== TILE_STATE.WATERED) continue;
@@ -561,9 +564,10 @@ export class WorldState {
 
       tile.crop.wateredToday = true;
       tile.crop.sproutTimer = (tile.crop.sproutTimer || 0) + dt;
-      if (tile.crop.sproutTimer >= 10) {
+      if (sproutedThisTick < 4 && tile.crop.sproutTimer >= 10) {
         tile.crop.stage = 1;
         tile.crop.sproutTimer = 0;
+        sproutedThisTick++;
         if (onSprout) onSprout(tile);
       }
     }

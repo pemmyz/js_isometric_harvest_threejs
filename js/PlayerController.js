@@ -1,3 +1,5 @@
+// --- PlayerController.js ---
+
 import * as THREE from 'three';
 import {
   CROPS,
@@ -124,6 +126,18 @@ export class PlayerController {
     this.onLocalWorldEvent({
       kind: 'tile_update',
       tile: this.world.exportTile(tile),
+    });
+  }
+
+  emitTileUpdates(tiles) {
+    if (!this.onlineMode || !this.onLocalWorldEvent || !tiles || tiles.length === 0) return;
+    if (tiles.length === 1) {
+      this.emitTileUpdate(tiles[0]);
+      return;
+    }
+    this.onLocalWorldEvent({
+      kind: 'tiles_batch',
+      tiles: tiles.map((t) => this.world.exportTile(t)),
     });
   }
 

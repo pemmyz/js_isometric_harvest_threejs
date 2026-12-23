@@ -1,3 +1,5 @@
+// --- main.js ---
+
 import * as THREE from 'three';
 import { AudioManager } from './AudioManager.js';
 import { DEFAULT_BOT_SETTINGS, DEFAULT_OPTIONS } from './Config.js';
@@ -432,6 +434,13 @@ net.on('world_event', (msg) => {
     const tile = worldState.applyTileSnapshot(msg.event.tile);
     if (tile) {
       sceneWorld.syncTileObject(tile);
+    }
+  } else if (msg.event.kind === 'tiles_batch' && Array.isArray(msg.event.tiles)) {
+    for (const packet of msg.event.tiles) {
+      const tile = worldState.applyTileSnapshot(packet);
+      if (tile) {
+        sceneWorld.syncTileObject(tile);
+      }
     }
   } else if (msg.event.kind === 'drops_sync') {
     worldState.droppedItems = Array.isArray(msg.event.droppedItems) ? msg.event.droppedItems : [];

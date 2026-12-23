@@ -1,3 +1,5 @@
+// --- SceneWorld.js ---
+
 import * as THREE from 'three';
 import {
   DEFAULT_OPTIONS,
@@ -42,6 +44,7 @@ export class SceneWorld {
     this.groundTex.minFilter = THREE.NearestFilter;
     this.groundTex.colorSpace = THREE.SRGBColorSpace;
     this.groundTex.generateMipmaps = false;
+    this._groundKeys = new Array(WORLD_SIZE * WORLD_SIZE).fill('');
 
     this.groundMesh = null;
     this.pondShimmerMesh = null;
@@ -81,6 +84,7 @@ export class SceneWorld {
 
     // Particles & transient effects
     this.particles = [];
+    this.particlePool = [];
     this.ripples = [];
     this.thrownStones = [];
     this.chimneyTimer = 0;
@@ -207,8 +211,6 @@ export class SceneWorld {
 
   _freezeMatrix(obj) {
     if (!this.options.staticMatrixCache) return;
-    obj.updateMatrix();
-    obj.updateMatrixWorld(true);
     obj.traverse((child) => {
       child.updateMatrix();
       child.matrixAutoUpdate = false;
@@ -262,6 +264,11 @@ export class SceneWorld {
     else if (tile.state === TILE_STATE.WATERED) kind = 'watered';
     else if (tile.state >= TILE_STATE.HOED) kind = 'hoed';
 
+    const idx = tile.gz * this.world.size + tile.gx;
+    const key = `${kind}_${seasonId}`;
+    if (this._groundKeys[idx] === key) return;
+    this._groundKeys[idx] = key;
+
     const tex = this.atlas.getTerrainTexture(kind, seasonId);
     this.groundCtx.drawImage(tex.image, tile.gx * 16, tile.gz * 16);
     this.groundTex.needsUpdate = true;
@@ -276,6 +283,7 @@ export class SceneWorld {
       else if (tile.state === TILE_STATE.CLEARED) kind = 'cleared';
       else if (tile.state === TILE_STATE.WATERED) kind = 'watered';
       else if (tile.state >= TILE_STATE.HOED) kind = 'hoed';
+      this._groundKeys[tile.gz * this.world.size + tile.gx] = `${kind}_${seasonId}`;
       const tex = this.atlas.getTerrainTexture(kind, seasonId);
       this.groundCtx.drawImage(tex.image, tile.gx * 16, tile.gz * 16);
     }
@@ -1079,7 +1087,15 @@ export class SceneWorld {
     const actualCount = this.options.particleLimitOpt ? Math.min(count, 6) : count;
 
     for (let i = 0; i < actualCount; i++) {
-      const mesh = new THREE.Mesh(this.tileGeo, mat);
+      let mesh = this.particlePool.pop();
+      if (!mesh) {
+        mesh = new THREE.Mesh(this.tileGeo, mat);
+        this.scene.add(mesh);
+      } else {
+        mesh.material = mat;
+        mesh.visible = true;
+      }
+
       const sz = 0.08 + Math.random() * 0.07;
       mesh.scale.set(sz, sz, sz);
       mesh.position.set(
@@ -1087,7 +1103,6 @@ export class SceneWorld {
         yStart + Math.random() * 0.2,
         p.z + (Math.random() - 0.5) * 0.25
       );
-      this.scene.add(mesh);
       const angle = Math.random() * Math.PI * 2;
       const spd = (0.4 + Math.random() * 0.6) * speed;
       this.particles.push({
@@ -1335,7 +1350,8 @@ export class SceneWorld {
         p.vy *= -0.3;
       }
       if (p.life <= 0) {
-        this.scene.remove(p.mesh);
+        p.mesh.visible = false;
+        this.particlePool.push(p.mesh);
         this.particles.splice(i, 1);
       }
     }
