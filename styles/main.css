@@ -746,6 +746,27 @@ body {
   flex-shrink: 0;
 }
 
+.options-danger-zone {
+  margin-top: 14px;
+  padding: 10px 12px;
+  background: var(--parchment-dark);
+  border: 2px solid var(--accent-red);
+  border-radius: 4px;
+}
+
+.options-danger-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #6b1a16;
+  margin-bottom: 8px;
+}
+
+.options-danger-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* =========================
    Fullscreen & Bag Pages
    ========================= */

@@ -14,6 +14,26 @@ import { WorldState } from './WorldState.js';
 const OPTIONS_KEY = 'forest_furrows_options_v1';
 const BOT_SETTINGS_KEY = 'forest_furrows_bot_settings_v1';
 
+const CACHED_ASSET_PATHS = [
+  './',
+  './index.html',
+  './styles/main.css',
+  './js/main.js',
+  './js/AudioManager.js',
+  './js/Clipboard.js',
+  './js/Config.js',
+  './js/GameSystems.js',
+  './js/NetworkClient.js',
+  './js/PlayerActions.js',
+  './js/PlayerBot.js',
+  './js/PlayerController.js',
+  './js/QrCode.js',
+  './js/SceneWorld.js',
+  './js/TextureAtlas.js',
+  './js/UIManager.js',
+  './js/WorldState.js',
+];
+
 function loadOptions() {
   try {
     const raw = localStorage.getItem(OPTIONS_KEY);
@@ -128,6 +148,102 @@ ui.onOptionsChange = (newOpts) => {
   sceneWorld.applyOptions(gameOptions);
   player.setOptions(gameOptions);
   syncBotMenuUI();
+};
+
+function clearStoredSettings() {
+  localStorage.removeItem(OPTIONS_KEY);
+  localStorage.removeItem(BOT_SETTINGS_KEY);
+  net.setUsername('');
+}
+
+function resetAllSettingsToDefault(removeStorage = false) {
+  gameOptions = { ...DEFAULT_OPTIONS };
+  botSettings = { ...DEFAULT_BOT_SETTINGS };
+  ui.options = { ...gameOptions };
+
+  if (removeStorage) {
+    clearStoredSettings();
+  } else {
+    localStorage.setItem(OPTIONS_KEY, JSON.stringify(gameOptions));
+    localStorage.setItem(BOT_SETTINGS_KEY, JSON.stringify(botSettings));
+    net.setUsername('');
+  }
+
+  audio.setMuted(Boolean(gameOptions.soundMuted));
+  syncAudioUI();
+  applyRendererQuality();
+  sceneWorld.applyOptions(gameOptions);
+  player.setOptions(gameOptions);
+  player.setBotSettings(botSettings);
+  ui.setCoopName(net.getUsername());
+  syncBotMenuUI();
+  ui.renderOptions();
+}
+
+async function clearLocallyCachedFiles() {
+  const targets = new Set(CACHED_ASSET_PATHS);
+  document.querySelectorAll('script[src], link[rel="stylesheet"][href]').forEach((el) => {
+    const attr = el.getAttribute('src') || el.getAttribute('href');
+    if (attr && !attr.startsWith('http://') && !attr.startsWith('https://')) {
+      targets.add(attr);
+    }
+  });
+
+  if ('caches' in window) {
+    try {
+      const cacheNames = await caches.keys();
+      await Promise.all(
+        cacheNames.map(async (name) => {
+          const cache = await caches.open(name);
+          const keys = await cache.keys();
+          await Promise.all(keys.map((req) => cache.delete(req)));
+          return caches.delete(name);
+        })
+      );
+    } catch {
+      // Ignore Cache API errors
+    }
+  }
+
+  if ('serviceWorker' in navigator) {
+    try {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
+    } catch {
+      // Ignore Service Worker errors
+    }
+  }
+
+  await Promise.allSettled(
+    Array.from(targets).map((url) => fetch(url, { cache: 'reload' }).catch(() => {}))
+  );
+}
+
+ui.onResetAllSettings = () => {
+  resetAllSettingsToDefault(false);
+};
+
+ui.onDeleteSavesAndSettings = () => {
+  WorldState.clearAllSaves();
+  resetAllSettingsToDefault(true);
+  ui.renderSaveSlots();
+  ui.toast('All save games and locally stored settings deleted!', 'warn');
+};
+
+ui.onDeleteFilesAndSettings = async () => {
+  resetAllSettingsToDefault(true);
+  await clearLocallyCachedFiles();
+  ui.toast('Locally cached files and settings removed! Reloading...', 'warn');
+  setTimeout(() => window.location.reload(), 400);
+};
+
+ui.onDeleteSavesAndFiles = async () => {
+  WorldState.clearAllSaves();
+  resetAllSettingsToDefault(true);
+  await clearLocallyCachedFiles();
+  ui.renderSaveSlots();
+  ui.toast('All saves and locally stored files removed! Reloading...', 'warn');
+  setTimeout(() => window.location.reload(), 400);
 };
 
 ui.onMobileUse = () => {

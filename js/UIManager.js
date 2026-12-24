@@ -27,6 +27,10 @@ export class UIManager {
     this.onSleepConfirm = null;
     this.onManualSave = null;
     this.onOptionsChange = null;
+    this.onResetAllSettings = null;
+    this.onDeleteSavesAndSettings = null;
+    this.onDeleteFilesAndSettings = null;
+    this.onDeleteSavesAndFiles = null;
     this.onMobileUse = null;
     this.onMobileAct = null;
     this.onMobileRunToggle = null;
@@ -75,9 +79,46 @@ export class UIManager {
 
     document.getElementById('btn-options-reset').addEventListener('click', () => {
       this.options = { ...DEFAULT_OPTIONS };
+      if (this.onResetAllSettings) {
+        this.onResetAllSettings();
+      } else if (this.onOptionsChange) {
+        this.onOptionsChange(this.options);
+      }
       this.renderOptions();
-      if (this.onOptionsChange) this.onOptionsChange(this.options);
-      this.toast('All performance optimizations enabled!', 'good');
+      this.toast('All settings reset to default!', 'good');
+    });
+
+    document.getElementById('btn-options-delete-saves-settings')?.addEventListener('click', () => {
+      this.openConfirm(
+        'Are you sure you want to delete all save games and locally stored settings? Cached files will remain.',
+        () => {
+          if (this.onDeleteSavesAndSettings) this.onDeleteSavesAndSettings();
+        },
+        '⚠️ Delete Saves & Settings',
+        '🗑️ Delete Saves & Settings'
+      );
+    });
+
+    document.getElementById('btn-options-delete-files-settings')?.addEventListener('click', () => {
+      this.openConfirm(
+        'Are you sure you want to delete all locally cached files (index.html, styles/main.css, JS script files) and locally stored settings? Your save games will be kept.',
+        () => {
+          if (this.onDeleteFilesAndSettings) this.onDeleteFilesAndSettings();
+        },
+        '⚠️ Delete Cached Files & Settings',
+        '🧹 Delete Files & Settings'
+      );
+    });
+
+    document.getElementById('btn-options-delete-all')?.addEventListener('click', () => {
+      this.openConfirm(
+        'You are about to remove saves and locally stored files (including index.html, styles/main.css, and JS script files). Continue?',
+        () => {
+          if (this.onDeleteSavesAndFiles) this.onDeleteSavesAndFiles();
+        },
+        '⚠️ Confirm Full Removal',
+        '🗑️ Yes, Remove All'
+      );
     });
 
     document.getElementById('btn-audio').addEventListener('click', (e) => {
@@ -218,8 +259,11 @@ export class UIManager {
     return `${hh}:${mm}:${ss}`;
   }
 
-  openConfirm(message, onConfirm) {
+  openConfirm(message, onConfirm, title = '⚠️ Confirm Slot Clear', okLabel = '🗑️ Yes, Clear Slot') {
+    const titleEl = document.getElementById('confirm-title');
+    if (titleEl) titleEl.textContent = title;
     document.getElementById('confirm-message').textContent = message;
+    document.getElementById('btn-confirm-ok').textContent = okLabel;
     this._confirmAction = onConfirm;
     document.getElementById('confirm-modal').classList.remove('hidden');
   }

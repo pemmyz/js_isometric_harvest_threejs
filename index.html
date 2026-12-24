@@ -348,19 +348,27 @@
       </div>
       <div class="modal-body">
         <div id="options-list" class="options-list"></div>
+        <div class="options-danger-zone">
+          <div class="options-danger-title">Storage &amp; Cache Management</div>
+          <div class="options-danger-actions">
+            <button id="btn-options-delete-saves-settings" class="retro-btn small danger" type="button">🗑️ Delete Saves &amp; Settings</button>
+            <button id="btn-options-delete-files-settings" class="retro-btn small danger" type="button">🧹 Delete Cached Files &amp; Settings</button>
+            <button id="btn-options-delete-all" class="retro-btn small danger" type="button">⚠️ Remove Saves &amp; Cached Files</button>
+          </div>
+        </div>
         <div class="modal-footer">
-          <button id="btn-options-reset" class="retro-btn">Reset All Enabled</button>
+          <button id="btn-options-reset" class="retro-btn">Reset All Settings to Default</button>
           <button class="retro-btn primary" data-close="options-modal">Done</button>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Slot Clear Confirmation Modal -->
+  <!-- Slot Clear / Action Confirmation Modal -->
   <div id="confirm-modal" class="modal confirm-top hidden" role="dialog" aria-label="Confirm Action">
     <div class="modal-window compact">
       <div class="modal-header">
-        <h2>⚠️ Confirm Slot Clear</h2>
+        <h2 id="confirm-title">⚠️ Confirm Slot Clear</h2>
         <button class="close-btn" data-close="confirm-modal">✕</button>
       </div>
       <div class="modal-body">

@@ -771,6 +771,13 @@ export class WorldState {
     localStorage.removeItem(WorldState.metaKey(slotIdx));
   }
 
+  static clearAllSaves() {
+    for (let i = 0; i < SAVE_SLOTS_COUNT; i++) {
+      WorldState.clearSlot(i);
+    }
+    localStorage.removeItem(LEGACY_SAVE_KEY);
+  }
+
   saveToStorage(gameState, slotIdx = this.activeSlot) {
     this.activeSlot = slotIdx;
     const payload = {
