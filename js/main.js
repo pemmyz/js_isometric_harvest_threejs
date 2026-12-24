@@ -52,6 +52,10 @@ function loadBotSettings() {
   }
 }
 
+function isDevModeActive(opts = gameOptions) {
+  return Boolean(opts?.devFreeMoney && opts?.devNoTired && opts?.devUnlimitedSeeds);
+}
+
 let gameOptions = loadOptions();
 let botSettings = loadBotSettings();
 
@@ -140,6 +144,7 @@ ui.setCoopName(net.getUsername());
 ui.setPeerInfo(net.peer?.id || '--', net.rtt, net.serverRtt);
 
 ui.onOptionsChange = (newOpts) => {
+  const wasDev = isDevModeActive(gameOptions);
   gameOptions = { ...newOpts };
   localStorage.setItem(OPTIONS_KEY, JSON.stringify(gameOptions));
   audio.setMuted(Boolean(gameOptions.soundMuted));
@@ -147,8 +152,11 @@ ui.onOptionsChange = (newOpts) => {
   applyRendererQuality();
   sceneWorld.applyOptions(gameOptions);
   player.setOptions(gameOptions);
+  if (!wasDev && isDevModeActive(gameOptions)) {
+    systems.upgradeAllToolsToMax();
+  }
   syncBotMenuUI();
-  ui.refreshHUD();
+  ui.refreshAll();
 };
 
 ui.onDevModeToggle = (enable) => {
@@ -182,10 +190,11 @@ ui.onDevModeToggle = (enable) => {
     ui.options = { ...gameOptions };
     player.setOptions(gameOptions);
     player.setBotSettings(botSettings);
+    systems.upgradeAllToolsToMax();
     sceneWorld.applyOptions(gameOptions);
     syncBotMenuUI();
-    ui.refreshHUD();
-    ui.toast('DEV Mode enabled! All dev options & 6×6 Bot Mode active.', 'good');
+    ui.refreshAll();
+    ui.toast('DEV Mode enabled! All tools maxed, dev options & 6×6 Bot Mode active.', 'good');
   } else {
     gameOptions = {
       ...gameOptions,
@@ -199,7 +208,7 @@ ui.onDevModeToggle = (enable) => {
     player.setOptions(gameOptions);
     sceneWorld.applyOptions(gameOptions);
     syncBotMenuUI();
-    ui.refreshHUD();
+    ui.refreshAll();
     ui.toast('DEV Mode disabled.');
   }
 };
@@ -819,6 +828,9 @@ ui.onSelectNewSlot = (slotIdx, mapScale = ui.selectedMapScale || 1) => {
   worldState.activeSlot = slotIdx;
   worldState.generateNewWorld(undefined, size);
   systems.resetNewGame();
+  if (isDevModeActive()) {
+    systems.upgradeAllToolsToMax();
+  }
   player.resetToSpawn();
   sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id, player.wx, player.wz);
   camTarget.set(player.wx, 0, player.wz);
@@ -839,6 +851,9 @@ ui.onSelectLoadSlot = (slotIdx) => {
   const saved = worldState.loadFromStorage(slotIdx);
   if (saved) {
     systems.importState(saved);
+    if (isDevModeActive()) {
+      systems.upgradeAllToolsToMax();
+    }
     player.resetToSpawn();
     sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id, player.wx, player.wz);
     camTarget.set(player.wx, 0, player.wz);

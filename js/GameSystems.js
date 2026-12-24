@@ -377,4 +377,14 @@ export class GameSystems {
       msg: `Upgraded ${ITEMS[toolId].name} to ${TOOL_TIERS[nextTier].name}!${free ? ' (Free)' : ''}`,
     };
   }
+
+  upgradeAllToolsToMax() {
+    let upgraded = 0;
+    for (const toolId of ['axe', 'pickaxe', 'hoe', 'watering_can']) {
+      while (this.upgradeTool(toolId).ok) {
+        upgraded++;
+      }
+    }
+    return upgraded;
+  }
 }
