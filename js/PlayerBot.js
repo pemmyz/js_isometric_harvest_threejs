@@ -18,6 +18,11 @@ export class PlayerBot {
     this.center = null; // Exact starting tile; bot clears an expanding circle around it
     this.returnPos = null; // Saved spot to return to after refilling water at the pond
     this.sleepPhase = 'none'; // 'none' | 'to_bed' | 'to_exit'
+    this.sleepStuckTimer = 0;
+    this.sleepClearingActive = false;
+    this.lastSleepCheckPos = null;
+    this.sleepClearAnchor = null;
+    this.sleepClearBlockerCount = 0;
     this.actionCooldown = 0;
     this.status = 'Off';
     this.skipTiles = new Map();
@@ -32,6 +37,14 @@ export class PlayerBot {
     if (this.actionCooldown > 0) this.actionCooldown -= dt;
   }
 
+  _resetSleepStuck() {
+    this.sleepStuckTimer = 0;
+    this.sleepClearingActive = false;
+    this.lastSleepCheckPos = null;
+    this.sleepClearAnchor = null;
+    this.sleepClearBlockerCount = 0;
+  }
+
   onModeChange(enabled, prevEnabled) {
     if (enabled && !prevEnabled) {
       this.recenter(false);
@@ -41,6 +54,7 @@ export class PlayerBot {
       this.center = null;
       this.returnPos = null;
       this.sleepPhase = 'none';
+      this._resetSleepStuck();
       this.skipTiles.clear();
       this.player.path = [];
       this.player.moveTarget = null;
@@ -77,6 +91,7 @@ export class PlayerBot {
   reset() {
     this.returnPos = null;
     this.sleepPhase = 'none';
+    this._resetSleepStuck();
     this.skipTiles.clear();
     if (this.player.options.botMode) this.center = null;
   }
@@ -184,6 +199,7 @@ export class PlayerBot {
   }
 
   onArriveBed() {
+    this._resetSleepStuck();
     this.status = 'Sleeping in bed';
     if (this.ui.onSleepConfirm) {
       this.ui.onSleepConfirm();
@@ -194,6 +210,7 @@ export class PlayerBot {
 
   onArriveExit() {
     this.sleepPhase = 'none';
+    this._resetSleepStuck();
     this.player.exitInterior();
     this.status = 'Resuming farm work';
     this.actionCooldown = 0.2;
@@ -300,6 +317,146 @@ export class PlayerBot {
     }
 
     return false;
+  }
+
+  _isReturningHome(pg) {
+    return (
+      Boolean(this.settings.autoSleep) &&
+      this.systems.minutesOfDay >= 19.5 * 60 &&
+      !this.player.inInterior &&
+      !this.world.isNearCabin(pg.gx, pg.gz)
+    );
+  }
+
+  _canBreakTile(tile) {
+    if (!tile || tile.isPond || tile.isCabin || tile.isShippingBin) return false;
+    if (tile.tree) return !tile.tree.falling;
+    if (tile.rock) {
+      const reqTier = ROCK_TYPES[tile.rock.type].minTier;
+      return this.systems.toolTiers.pickaxe >= reqTier || Boolean(this.player.options.devFreeMoney);
+    }
+    return false;
+  }
+
+  _countNearbyBlockers(pg) {
+    let count = 0;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dz === 0) continue;
+        const tile = this.world.getTile(pg.gx + dx, pg.gz + dz);
+        if (this._canBreakTile(tile)) count++;
+      }
+    }
+    return count;
+  }
+
+  _findNearbyBreakable(pg) {
+    const p = this.player;
+    let best = null;
+    let bestScore = Infinity;
+
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (dx === 0 && dz === 0) continue;
+        const tx = pg.gx + dx;
+        const tz = pg.gz + dz;
+        const tile = this.world.getTile(tx, tz);
+        if (!this._canBreakTile(tile)) continue;
+
+        const wp = this.sceneWorld.gridToWorld(tx, tz);
+        const dist = Math.hypot(wp.x - p.wx, wp.z - p.wz);
+        if (dist > 2.45) continue; // stay within getTargetCoords(true) reach
+
+        // Prefer directly adjacent (radius 1) obstacles first, then closest distance
+        const ring = Math.max(Math.abs(dx), Math.abs(dz));
+        const score = ring * 10 + dist;
+        if (score < bestScore) {
+          bestScore = score;
+          best = {
+            gx: tx,
+            gz: tz,
+            tool: tile.tree ? 'axe' : 'pickaxe',
+            label: tile.tree ? 'Clearing nearby tree' : 'Clearing nearby rock',
+          };
+        }
+      }
+    }
+    return best;
+  }
+
+  _canMoveTowardCabin(pg) {
+    const p = this.player;
+    const cabinGx = this.world.cabinOrigin.gx;
+    const cabinGz = this.world.cabinOrigin.gz + 1;
+    const path = this.world.findPathAStar(pg.gx, pg.gz, cabinGx, cabinGz, true);
+    if (!path) return false;
+    if (path.length === 0) return true;
+
+    const first = path[0];
+    const firstTile = this.world.getTile(first.gx, first.gz);
+    if (!firstTile || firstTile.tree || firstTile.rock) return false;
+
+    const wp = this.sceneWorld.gridToWorld(first.gx, first.gz);
+    const dx = wp.x - p.wx;
+    const dz = wp.z - p.wz;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.01) return true;
+
+    const ux = dx / dist;
+    const uz = dz / dist;
+    return p._canStandAt(p.wx + ux * 0.25, p.wz + uz * 0.25);
+  }
+
+  tickSleepStuck(dt) {
+    const p = this.player;
+    const pg = p.getGridPos();
+
+    if (!this._isReturningHome(pg)) {
+      if (this.sleepStuckTimer > 0 || this.sleepClearingActive || this.lastSleepCheckPos) {
+        this._resetSleepStuck();
+      }
+      return;
+    }
+
+    if (!this.lastSleepCheckPos) {
+      this.lastSleepCheckPos = { wx: p.wx, wz: p.wz };
+      return;
+    }
+
+    const moved = Math.hypot(p.wx - this.lastSleepCheckPos.wx, p.wz - this.lastSleepCheckPos.wz);
+
+    if (this.sleepClearingActive) {
+      const movedFromAnchor = this.sleepClearAnchor
+        ? Math.hypot(p.wx - this.sleepClearAnchor.wx, p.wz - this.sleepClearAnchor.wz)
+        : 0;
+      const blockersNow = this._countNearbyBlockers(pg);
+      const freedBlocker = blockersNow < this.sleepClearBlockerCount;
+
+      if (movedFromAnchor >= 0.25 || (freedBlocker && this._canMoveTowardCabin(pg))) {
+        this._resetSleepStuck();
+        this.lastSleepCheckPos = { wx: p.wx, wz: p.wz };
+        this.status = 'Path cleared — returning to cabin';
+        this.actionCooldown = 0.05;
+      }
+      return;
+    }
+
+    if (moved >= 0.15) {
+      this.lastSleepCheckPos = { wx: p.wx, wz: p.wz };
+      this.sleepStuckTimer = 0;
+      return;
+    }
+
+    this.sleepStuckTimer += dt;
+    if (this.sleepStuckTimer >= 10) {
+      this.sleepClearingActive = true;
+      this.sleepClearAnchor = { wx: p.wx, wz: p.wz };
+      this.sleepClearBlockerCount = this._countNearbyBlockers(pg);
+      p.path = [];
+      p.moveTarget = null;
+      this.sceneWorld.setWalkMarker(0, 0, false);
+      this.status = 'Stuck returning home — clearing nearby trees/rocks';
+    }
   }
 
   findReachablePondRoute(pg, now) {
@@ -757,6 +914,49 @@ export class PlayerBot {
   update() {
     const p = this.player;
     if (!this.center) this.recenter(false);
+
+    if (this.sleepClearingActive) {
+      const pg = p.getGridPos();
+      if (!this._isReturningHome(pg)) {
+        this._resetSleepStuck();
+      } else {
+        const target = this._findNearbyBreakable(pg);
+        if (!target) {
+          // Wait briefly if a tree is mid-fall; otherwise stop clearing so normal routing retries
+          let hasFalling = false;
+          for (let dz = -2; dz <= 2 && !hasFalling; dz++) {
+            for (let dx = -2; dx <= 2; dx++) {
+              const t = this.world.getTile(pg.gx + dx, pg.gz + dz);
+              if (t?.tree?.falling) {
+                hasFalling = true;
+                break;
+              }
+            }
+          }
+          if (hasFalling) {
+            this.status = 'Waiting for falling tree';
+            this.actionCooldown = 0.15;
+            return;
+          }
+          this._resetSleepStuck();
+        } else {
+          const tier = this.systems.toolTiers[target.tool] || 1;
+          const cost = TOOL_TIERS[tier]?.energyCost || 3;
+          if (!this.systems.hasEnergy(cost)) {
+            this.status = 'Stuck returning home — low energy';
+            this.actionCooldown = 0.5;
+            return;
+          }
+          this.status = `${target.label} (${target.gx},${target.gz})`;
+          this.selectTool(target.tool);
+          p.hoveredTile = { gx: target.gx, gz: target.gz };
+          this.actions.performPrimaryAction(true, true);
+          this.actionCooldown = 0.08;
+          return;
+        }
+      }
+    }
+
     if (p.path.length > 0 || p.moveTarget) return;
 
     const now = performance.now();

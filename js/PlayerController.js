@@ -604,6 +604,10 @@ export class PlayerController {
       this.sceneWorld.updatePlayer2Visual(false);
     }
 
+    if (this.options.botMode) {
+      this.bot.tickSleepStuck(dt);
+    }
+
     if (this.actionLock > 0) {
       this.actionLock = Math.max(0, this.actionLock - dt);
       this.animTime += dt;
@@ -717,7 +721,7 @@ export class PlayerController {
           if (this.moveTarget) {
             this.moveTarget.stuckTimer = (this.moveTarget.stuckTimer || 0) + dt;
             if (this.moveTarget.stuckTimer > 0.35) {
-              if (this.options.botMode && this.moveTarget.gx !== undefined) {
+              if (this.options.botMode && this.moveTarget.gx !== undefined && !this.moveTarget.isBotSleep) {
                 this.bot.skipTile(this.moveTarget.gx, this.moveTarget.gz, 10000);
               }
               this.path = [];
