@@ -800,16 +800,21 @@ function handleSleep(fainted = false) {
 
 ui.onSleepConfirm = () => handleSleep(false);
 ui.onManualSave = () => {
-  worldState.saveToStorage(systems.exportState(), worldState.activeSlot);
-  audio.play('pickup');
-  ui.toast(`Saved to Slot ${worldState.activeSlot + 1}!`, 'good');
+  const savedOk = worldState.saveToStorage(systems.exportState(), worldState.activeSlot);
+  if (savedOk) {
+    audio.play('pickup');
+    ui.toast(`Saved to Slot ${worldState.activeSlot + 1}!`, 'good');
+  } else {
+    audio.play('error');
+    ui.toast('Save failed: browser storage full. Clear an old slot in Main Menu or Options.', 'warn');
+  }
 };
 
 // 6. Title Screen Save Slots (5 Local Slots)
-ui.onSelectNewSlot = (slotIdx, mapScale = 1) => {
+ui.onSelectNewSlot = (slotIdx, mapScale = ui.selectedMapScale || 1) => {
   audio.unlock();
   setBotModeEnabled(false);
-  const scale = Number(mapScale) || 1;
+  const scale = Number(mapScale || ui.selectedMapScale) || 1;
   const size = BASE_WORLD_SIZE * scale;
   worldState.activeSlot = slotIdx;
   worldState.generateNewWorld(undefined, size);
@@ -821,8 +826,12 @@ ui.onSelectNewSlot = (slotIdx, mapScale = 1) => {
   gameStarted = true;
   ui.showHUD();
   syncBotMenuUI();
-  worldState.saveToStorage(systems.exportState(), slotIdx);
-  ui.toast(`Slot ${slotIdx + 1}: New ${scale}x Homestead (${size}×${size}) started!`, 'good');
+  const savedOk = worldState.saveToStorage(systems.exportState(), slotIdx);
+  if (!savedOk) {
+    ui.toast(`Started ${scale}x (${size}×${size}), but storage is full — clear another slot to save.`, 'warn');
+  } else {
+    ui.toast(`Slot ${slotIdx + 1}: New ${scale}x Homestead (${size}×${size}) started!`, 'good');
+  }
 };
 
 ui.onSelectLoadSlot = (slotIdx) => {

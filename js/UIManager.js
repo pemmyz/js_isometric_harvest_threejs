@@ -305,7 +305,7 @@ export class UIManager {
       btn.title = `${opt.size}×${opt.size} tiles`;
       btn.addEventListener('click', () => {
         this.selectedMapScale = opt.scale;
-        this._renderMapSizePicker();
+        this.renderSaveSlots();
       });
       container.appendChild(btn);
     }
@@ -327,14 +327,14 @@ export class UIManager {
         card.innerHTML = `
           <div>
             <div class="save-slot-title">Save Slot ${i + 1} — Empty</div>
-            <div class="save-slot-stats">No homestead saved in this slot yet.</div>
+            <div class="save-slot-stats">New map size: 🗺️ ${chosen.label} (${chosen.size}×${chosen.size})</div>
           </div>
           <div class="save-slot-actions">
-            <button class="retro-btn primary" data-new>🌱 New Game</button>
+            <button class="retro-btn primary" data-new>🌱 New ${chosen.scale}x Game</button>
           </div>
         `;
         card.querySelector('[data-new]').addEventListener('click', () => {
-          if (this.onSelectNewSlot) this.onSelectNewSlot(i, chosen.scale);
+          if (this.onSelectNewSlot) this.onSelectNewSlot(i, this.selectedMapScale);
         });
       } else {
         const season = SEASONS[(summary.seasonIdx || 0) % SEASONS.length];
@@ -663,6 +663,13 @@ export class UIManager {
     const sBadge = document.getElementById('season-badge');
     sBadge.textContent = `${season.icon} ${season.name}`;
     sBadge.className = `season-badge ${season.id}`;
+
+    const mapSize = s.world?.size || BASE_WORLD_SIZE;
+    const mapScale = Math.max(1, Math.round(mapSize / BASE_WORLD_SIZE));
+    const mapBadge = document.getElementById('map-size-badge');
+    if (mapBadge) {
+      mapBadge.textContent = `🗺️ ${mapScale}x (${mapSize}×${mapSize})`;
+    }
 
     const devActive = Boolean(
       this.options?.devFreeMoney &&

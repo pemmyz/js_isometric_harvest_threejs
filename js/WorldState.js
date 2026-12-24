@@ -843,8 +843,10 @@ export class WorldState {
     try {
       localStorage.setItem(WorldState.slotKey(slotIdx), JSON.stringify(payload));
       localStorage.setItem(WorldState.metaKey(slotIdx), JSON.stringify(meta));
+      return true;
     } catch (err) {
       console.warn('Failed to save world to localStorage:', err);
+      return false;
     }
   }
 
