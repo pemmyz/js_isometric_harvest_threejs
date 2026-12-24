@@ -184,10 +184,18 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
   font-weight: 700;
   font-size: 14px;
   margin-bottom: 4px;
+}
+
+.calendar-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .season-badge {
@@ -201,6 +209,16 @@ body {
 .season-badge.summer { background: #fff0a8; color: #6b4e00; }
 .season-badge.autumn { background: #f8cca0; color: #6d2c0b; }
 .season-badge.winter { background: #d8ecfa; color: #154266; }
+
+.dev-mode-badge {
+  padding: 2px 6px;
+  border-radius: 3px;
+  border: 2px solid #6b1a16;
+  background: #ffe066;
+  color: #6b1a16;
+  font-size: 11px;
+  font-weight: 700;
+}
 
 .clock-row {
   display: flex;
@@ -221,6 +239,7 @@ body {
 
 .hud-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 5px;
 }
@@ -402,6 +421,12 @@ body {
 
 .retro-btn.primary:hover:not(:disabled) {
   background: #5dbd5d;
+}
+
+.retro-btn.active {
+  background: var(--accent-gold);
+  color: var(--ink);
+  border-color: var(--wood-dark);
 }
 
 .retro-btn.danger {

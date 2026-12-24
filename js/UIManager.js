@@ -30,6 +30,7 @@ export class UIManager {
     this.onSleepConfirm = null;
     this.onManualSave = null;
     this.onOptionsChange = null;
+    this.onDevModeToggle = null;
     this.onResetAllSettings = null;
     this.onDeleteSavesAndSettings = null;
     this.onDeleteFilesAndSettings = null;
@@ -60,6 +61,26 @@ export class UIManager {
     document.getElementById('btn-shop').addEventListener('click', () => this.toggleShop());
     document.getElementById('btn-coop')?.addEventListener('click', () => this.toggleCoopModal());
     document.getElementById('btn-options').addEventListener('click', () => this.toggleOptions());
+
+    document.getElementById('btn-dev-mode')?.addEventListener('click', () => {
+      const devActive = Boolean(
+        this.options?.devFreeMoney &&
+        this.options?.devNoTired &&
+        this.options?.devUnlimitedSeeds
+      );
+      if (devActive) {
+        if (this.onDevModeToggle) this.onDevModeToggle(false);
+        return;
+      }
+      this.openConfirm(
+        'Do you want to enable dev mode?',
+        () => {
+          if (this.onDevModeToggle) this.onDevModeToggle(true);
+        },
+        '🛠️ Enable Dev Mode',
+        '🛠️ Enable Dev Mode'
+      );
+    });
 
     const fsBtn = document.getElementById('btn-fullscreen');
     fsBtn.addEventListener('click', () => this.toggleFullscreen());
@@ -642,6 +663,18 @@ export class UIManager {
     const sBadge = document.getElementById('season-badge');
     sBadge.textContent = `${season.icon} ${season.name}`;
     sBadge.className = `season-badge ${season.id}`;
+
+    const devActive = Boolean(
+      this.options?.devFreeMoney &&
+      this.options?.devNoTired &&
+      this.options?.devUnlimitedSeeds
+    );
+    document.getElementById('dev-mode-badge')?.classList.toggle('hidden', !devActive);
+    const devBtn = document.getElementById('btn-dev-mode');
+    if (devBtn) {
+      devBtn.classList.toggle('active', devActive);
+      devBtn.textContent = devActive ? '🛠️ Dev ON' : '🛠️ Dev';
+    }
 
     document.getElementById('day-text').textContent = `Day ${s.day}`;
     document.getElementById('time-text').textContent = s.getFormattedTime();

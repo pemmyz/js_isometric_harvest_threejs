@@ -148,6 +148,60 @@ ui.onOptionsChange = (newOpts) => {
   sceneWorld.applyOptions(gameOptions);
   player.setOptions(gameOptions);
   syncBotMenuUI();
+  ui.refreshHUD();
+};
+
+ui.onDevModeToggle = (enable) => {
+  audio.unlock();
+  if (enable) {
+    gameOptions = {
+      ...gameOptions,
+      devFreeMoney: true,
+      devNoTired: true,
+      devUnlimitedSeeds: true,
+      botMode: true,
+    };
+    botSettings = {
+      ...botSettings,
+      chopTrees: true,
+      mineRocks: true,
+      clearProps: true,
+      tillSoil: true,
+      autoHarvest: true,
+      autoPlant: true,
+      autoWater: true,
+      autoCollect: true,
+      autoSleep: true,
+      continuousMode: true,
+      gridSize: 6,
+      plantGridSize: 6,
+      waterGridSize: 6,
+    };
+    localStorage.setItem(OPTIONS_KEY, JSON.stringify(gameOptions));
+    localStorage.setItem(BOT_SETTINGS_KEY, JSON.stringify(botSettings));
+    ui.options = { ...gameOptions };
+    player.setOptions(gameOptions);
+    player.setBotSettings(botSettings);
+    sceneWorld.applyOptions(gameOptions);
+    syncBotMenuUI();
+    ui.refreshHUD();
+    ui.toast('DEV Mode enabled! All dev options & 6×6 Bot Mode active.', 'good');
+  } else {
+    gameOptions = {
+      ...gameOptions,
+      devFreeMoney: false,
+      devNoTired: false,
+      devUnlimitedSeeds: false,
+      botMode: false,
+    };
+    localStorage.setItem(OPTIONS_KEY, JSON.stringify(gameOptions));
+    ui.options = { ...gameOptions };
+    player.setOptions(gameOptions);
+    sceneWorld.applyOptions(gameOptions);
+    syncBotMenuUI();
+    ui.refreshHUD();
+    ui.toast('DEV Mode disabled.');
+  }
 };
 
 function clearStoredSettings() {
@@ -178,6 +232,7 @@ function resetAllSettingsToDefault(removeStorage = false) {
   ui.setCoopName(net.getUsername());
   syncBotMenuUI();
   ui.renderOptions();
+  ui.refreshHUD();
 }
 
 async function clearLocallyCachedFiles() {
