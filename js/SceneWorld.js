@@ -2,13 +2,12 @@
 
 import * as THREE from 'three';
 import {
+  BASE_WORLD_SIZE,
   DEFAULT_OPTIONS,
-  HALF_WORLD,
   ITEMS,
   ROCK_TYPES,
   TILE_STATE,
   TREE_TYPES,
-  WORLD_SIZE,
 } from './Config.js';
 import { PLAYER_ANIM_MAP, PLAYER_COLS, PLAYER_ROWS } from './TextureAtlas.js';
 
@@ -29,24 +28,20 @@ export class SceneWorld {
     this.matCache = new Map();
     this.geoCache = new Map();
 
-    // Spatial chunks (18x18 chunks of 4x4 tiles)
+    // Spatial chunks (4x4 tiles)
     this.chunkSize = 4;
     this.chunkGroups = new Map();
+    this.builtChunks = new Set();
+    this.visibleChunks = new Set();
     this.activeTrees = new Set();
 
-    // Ground 16px-per-tile single canvas texture
-    this.groundCanvas = document.createElement('canvas');
-    this.groundCanvas.width = WORLD_SIZE * 16;
-    this.groundCanvas.height = WORLD_SIZE * 16;
-    this.groundCtx = this.groundCanvas.getContext('2d');
-    this.groundTex = new THREE.CanvasTexture(this.groundCanvas);
-    this.groundTex.magFilter = THREE.NearestFilter;
-    this.groundTex.minFilter = THREE.NearestFilter;
-    this.groundTex.colorSpace = THREE.SRGBColorSpace;
-    this.groundTex.generateMipmaps = false;
-    this._groundKeys = new Array(WORLD_SIZE * WORLD_SIZE).fill('');
+    // Tiled 72x72 ground sectors (16px per tile -> 1152x1152 px per sector)
+    this.groundSectorSize = BASE_WORLD_SIZE;
+    this.groundGroup = new THREE.Group();
+    this.groundSectors = [];
+    this.groundSectorsPerSide = 0;
+    this._groundWorldSize = 0;
 
-    this.groundMesh = null;
     this.pondShimmerMesh = null;
     this.tileObjects = new Map(); // idx -> THREE.Object3D
     this.dropMeshes = new Map();  // uid -> THREE.Mesh
@@ -133,6 +128,7 @@ export class SceneWorld {
     }
 
     if (!this.options.chunkCulling && !this.inInterior) {
+      this._buildAllUnbuiltChunks();
       for (const grp of this.chunkGroups.values()) {
         grp.visible = true;
       }
@@ -166,16 +162,18 @@ export class SceneWorld {
   }
 
   gridToWorld(gx, gz) {
+    const half = this.world.size / 2;
     return {
-      x: gx - HALF_WORLD + 0.5,
-      z: gz - HALF_WORLD + 0.5,
+      x: gx - half + 0.5,
+      z: gz - half + 0.5,
     };
   }
 
   worldToGrid(wx, wz) {
+    const half = this.world.size / 2;
     return {
-      gx: Math.floor(wx + HALF_WORLD),
-      gz: Math.floor(wz + HALF_WORLD),
+      gx: Math.floor(wx + half),
+      gz: Math.floor(wz + half),
     };
   }
 
@@ -231,15 +229,70 @@ export class SceneWorld {
     this.activeTrees.add(tile);
   }
 
+  _rebuildGroundLayout() {
+    for (const sec of this.groundSectors) {
+      this.groundGroup.remove(sec.mesh);
+      sec.mesh.geometry.dispose();
+      sec.mesh.material.dispose();
+      sec.tex.dispose();
+    }
+    this.groundSectors = [];
+
+    const size = this.world.size;
+    const secSize = this.groundSectorSize;
+    const perSide = Math.ceil(size / secSize);
+    this.groundSectorsPerSide = perSide;
+    this._groundWorldSize = size;
+    const halfWorld = size / 2;
+
+    for (let sz = 0; sz < perSide; sz++) {
+      for (let sx = 0; sx < perSide; sx++) {
+        const tileW = Math.min(secSize, size - sx * secSize);
+        const tileH = Math.min(secSize, size - sz * secSize);
+
+        const canvas = document.createElement('canvas');
+        canvas.width = tileW * 16;
+        canvas.height = tileH * 16;
+        const ctx = canvas.getContext('2d');
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.magFilter = THREE.NearestFilter;
+        tex.minFilter = THREE.NearestFilter;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.generateMipmaps = false;
+
+        const geo = new THREE.PlaneGeometry(tileW, tileH);
+        geo.rotateX(-Math.PI / 2);
+        const mat = this._applyStencil(new THREE.MeshLambertMaterial({ map: tex }), 0);
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(
+          sx * secSize + tileW / 2 - halfWorld,
+          0,
+          sz * secSize + tileH / 2 - halfWorld
+        );
+        mesh.receiveShadow = true;
+        mesh.updateMatrix();
+        mesh.matrixAutoUpdate = false;
+        this.groundGroup.add(mesh);
+
+        this.groundSectors.push({
+          sx,
+          sz,
+          tileW,
+          tileH,
+          canvas,
+          ctx,
+          tex,
+          mesh,
+          keys: new Array(tileW * tileH).fill(''),
+        });
+      }
+    }
+  }
+
   _buildGround() {
-    const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE);
-    geo.rotateX(-Math.PI / 2);
-    const mat = this._applyStencil(new THREE.MeshLambertMaterial({ map: this.groundTex }), 0);
-    this.groundMesh = new THREE.Mesh(geo, mat);
-    this.groundMesh.receiveShadow = true;
-    this.groundMesh.updateMatrix();
-    this.groundMesh.matrixAutoUpdate = false;
-    this.scene.add(this.groundMesh);
+    this.scene.add(this.groundGroup);
+    this._rebuildGroundLayout();
 
     const pondWorld = this.gridToWorld(this.world.pondCenter.gx, this.world.pondCenter.gz);
     const ringGeo = new THREE.CircleGeometry(2.5, 20);
@@ -256,38 +309,84 @@ export class SceneWorld {
     this.scene.add(this.pondShimmerMesh);
   }
 
-  paintTile(tile, seasonId = this.currentSeasonId) {
-    let kind = 'untouched';
-    if (tile.isPond) kind = 'pond_water';
-    else if (tile.isPondBank && tile.state === TILE_STATE.UNTOUCHED) kind = 'pond_bank';
-    else if (tile.state === TILE_STATE.CLEARED) kind = 'cleared';
-    else if (tile.state === TILE_STATE.WATERED) kind = 'watered';
-    else if (tile.state >= TILE_STATE.HOED) kind = 'hoed';
+  _syncWorldLandmarks() {
+    if (this.outdoorCabinGroup) {
+      const cPos = this.gridToWorld(this.world.cabinOrigin.gx + 0.5, this.world.cabinOrigin.gz + 0.5);
+      this.outdoorCabinGroup.position.set(cPos.x, 0, cPos.z);
+      this.outdoorCabinGroup.updateMatrix();
+      this.outdoorCabinGroup.matrixWorldNeedsUpdate = true;
+      if (this.cabinLight) {
+        this.cabinLight.position.set(cPos.x + 0.5, 1.4, cPos.z + 1.5);
+      }
+    }
+    if (this.outdoorBinGroup) {
+      const bPos = this.gridToWorld(this.world.binPos.gx, this.world.binPos.gz);
+      this.outdoorBinGroup.position.set(bPos.x, 0, bPos.z);
+      this.outdoorBinGroup.updateMatrix();
+      this.outdoorBinGroup.matrixWorldNeedsUpdate = true;
+    }
+    if (this.pondShimmerMesh) {
+      const pPos = this.gridToWorld(this.world.pondCenter.gx, this.world.pondCenter.gz);
+      this.pondShimmerMesh.position.set(pPos.x, 0.012, pPos.z);
+      this.pondShimmerMesh.updateMatrix();
+      this.pondShimmerMesh.matrixWorldNeedsUpdate = true;
+    }
+  }
 
-    const idx = tile.gz * this.world.size + tile.gx;
+  _getTileGroundKind(tile) {
+    if (tile.isPond) return 'pond_water';
+    if (tile.isPondBank && tile.state === TILE_STATE.UNTOUCHED) return 'pond_bank';
+    if (tile.state === TILE_STATE.CLEARED) return 'cleared';
+    if (tile.state === TILE_STATE.WATERED) return 'watered';
+    if (tile.state >= TILE_STATE.HOED) return 'hoed';
+    return 'untouched';
+  }
+
+  paintTile(tile, seasonId = this.currentSeasonId) {
+    const secSize = this.groundSectorSize;
+    const sx = Math.floor(tile.gx / secSize);
+    const sz = Math.floor(tile.gz / secSize);
+    const sec = this.groundSectors[sz * this.groundSectorsPerSide + sx];
+    if (!sec) return;
+
+    const lx = tile.gx - sx * secSize;
+    const lz = tile.gz - sz * secSize;
+    const idx = lz * sec.tileW + lx;
+    const kind = this._getTileGroundKind(tile);
     const key = `${kind}_${seasonId}`;
-    if (this._groundKeys[idx] === key) return;
-    this._groundKeys[idx] = key;
+    if (sec.keys[idx] === key) return;
+    sec.keys[idx] = key;
 
     const tex = this.atlas.getTerrainTexture(kind, seasonId);
-    this.groundCtx.drawImage(tex.image, tile.gx * 16, tile.gz * 16);
-    this.groundTex.needsUpdate = true;
+    sec.ctx.drawImage(tex.image, lx * 16, lz * 16);
+    sec.tex.needsUpdate = true;
   }
 
   paintAllGround(seasonId = this.currentSeasonId) {
     this.currentSeasonId = seasonId;
-    for (const tile of this.world.tiles) {
-      let kind = 'untouched';
-      if (tile.isPond) kind = 'pond_water';
-      else if (tile.isPondBank && tile.state === TILE_STATE.UNTOUCHED) kind = 'pond_bank';
-      else if (tile.state === TILE_STATE.CLEARED) kind = 'cleared';
-      else if (tile.state === TILE_STATE.WATERED) kind = 'watered';
-      else if (tile.state >= TILE_STATE.HOED) kind = 'hoed';
-      this._groundKeys[tile.gz * this.world.size + tile.gx] = `${kind}_${seasonId}`;
-      const tex = this.atlas.getTerrainTexture(kind, seasonId);
-      this.groundCtx.drawImage(tex.image, tile.gx * 16, tile.gz * 16);
+    if (this._groundWorldSize !== this.world.size) {
+      this._rebuildGroundLayout();
     }
-    this.groundTex.needsUpdate = true;
+    const secSize = this.groundSectorSize;
+    const perSide = this.groundSectorsPerSide;
+
+    for (const tile of this.world.tiles) {
+      const sx = Math.floor(tile.gx / secSize);
+      const sz = Math.floor(tile.gz / secSize);
+      const sec = this.groundSectors[sz * perSide + sx];
+      if (!sec) continue;
+
+      const lx = tile.gx - sx * secSize;
+      const lz = tile.gz - sz * secSize;
+      const kind = this._getTileGroundKind(tile);
+      sec.keys[lz * sec.tileW + lx] = `${kind}_${seasonId}`;
+      const tex = this.atlas.getTerrainTexture(kind, seasonId);
+      sec.ctx.drawImage(tex.image, lx * 16, lz * 16);
+    }
+
+    for (const sec of this.groundSectors) {
+      sec.tex.needsUpdate = true;
+    }
   }
 
   _buildCabinAndBin() {
@@ -492,7 +591,7 @@ export class SceneWorld {
   setInteriorMode(active) {
     this.inInterior = active;
     this.interiorGroup.visible = active;
-    this.groundMesh.visible = !active;
+    this.groundGroup.visible = !active;
     this.pondShimmerMesh.visible = !active;
     if (this.outdoorCabinGroup) this.outdoorCabinGroup.visible = !active;
     if (this.outdoorBinGroup) this.outdoorBinGroup.visible = !active;
@@ -712,12 +811,44 @@ export class SceneWorld {
     }
   }
 
-  rebuildAllObjects(seasonId) {
-    this.paintAllGround(seasonId);
-    for (const obj of this.tileObjects.values()) {
-      if (obj.parent) obj.parent.remove(obj);
+  _buildChunk(cx, cz) {
+    const key = `${cx},${cz}`;
+    if (this.builtChunks.has(key)) return;
+    this.builtChunks.add(key);
+
+    const startX = cx * this.chunkSize;
+    const startZ = cz * this.chunkSize;
+    const endX = Math.min(this.world.size, startX + this.chunkSize);
+    const endZ = Math.min(this.world.size, startZ + this.chunkSize);
+
+    for (let z = startZ; z < endZ; z++) {
+      for (let x = startX; x < endX; x++) {
+        const tile = this.world.getTile(x, z);
+        if (tile) this.syncTileObject(tile, false);
+      }
     }
+  }
+
+  _buildAllUnbuiltChunks() {
+    const chunksPerSide = Math.ceil(this.world.size / this.chunkSize);
+    for (let cz = 0; cz < chunksPerSide; cz++) {
+      for (let cx = 0; cx < chunksPerSide; cx++) {
+        this._buildChunk(cx, cz);
+      }
+    }
+  }
+
+  rebuildAllObjects(seasonId, focusWx = null, focusWz = null) {
+    this._syncWorldLandmarks();
+    this.paintAllGround(seasonId);
+
+    for (const grp of this.chunkGroups.values()) {
+      this.scene.remove(grp);
+    }
+    this.chunkGroups.clear();
     this.tileObjects.clear();
+    this.builtChunks.clear();
+    this.visibleChunks.clear();
     this.activeTrees.clear();
 
     for (const light of this.lanternLights.values()) {
@@ -735,9 +866,25 @@ export class SceneWorld {
           finishedTrees.push(tile);
         }
       }
-      this.syncTileObject(tile, false);
     }
-    this.groundTex.needsUpdate = true;
+
+    if (this.options.chunkCulling) {
+      const fx = focusWx ?? this.playerGroup?.position.x ?? 0;
+      const fz = focusWz ?? this.playerGroup?.position.z ?? 0;
+      const fg = this.worldToGrid(fx, fz);
+      const pcx = Math.floor(fg.gx / this.chunkSize);
+      const pcz = Math.floor(fg.gz / this.chunkSize);
+      const maxC = Math.ceil(this.world.size / this.chunkSize) - 1;
+      const r = 8;
+      for (let cz = Math.max(0, pcz - r); cz <= Math.min(maxC, pcz + r); cz++) {
+        for (let cx = Math.max(0, pcx - r); cx <= Math.min(maxC, pcx + r); cx++) {
+          this._buildChunk(cx, cz);
+        }
+      }
+    } else {
+      this._buildAllUnbuiltChunks();
+    }
+
     this.syncDrops();
 
     for (const tile of finishedTrees) {
@@ -766,6 +913,12 @@ export class SceneWorld {
 
     if (repaint) {
       this.paintTile(tile, this.currentSeasonId);
+    }
+
+    const cx = Math.floor(tile.gx / this.chunkSize);
+    const cz = Math.floor(tile.gz / this.chunkSize);
+    if (this.options.chunkCulling && !this.builtChunks.has(`${cx},${cz}`)) {
+      return;
     }
 
     if (tile.isCabin || tile.isShippingBin || tile.isPond) return;
@@ -1243,24 +1396,58 @@ export class SceneWorld {
       this.walkMarker.scale.set(pulse, 1, pulse);
     }
 
-    // 1. Spatial Chunk Distance Culling (isometric screen-aligned with outer pre-load buffer)
+    // 1. Spatial Chunk Distance Culling (isometric screen-aligned with lazy chunk building)
     if (this.options.chunkCulling) {
       const halfSpan = this.chunkSize * 0.5;
+      const halfWorld = this.world.size / 2;
       const aspect = window.innerWidth / Math.max(1, window.innerHeight);
       const viewSize = 7.8;
       const maxCamX = viewSize * aspect + halfSpan * 1.42 + 2.5;
       const minCamY = -(viewSize + halfSpan * 0.85 + 5.1); // extra bottom margin for tall tree crowns
       const maxCamY = viewSize + halfSpan * 0.85 + 2.5;
 
-      for (const grp of this.chunkGroups.values()) {
-        const dx = grp.userData.cx * this.chunkSize + halfSpan - HALF_WORLD - playerWx;
-        const dz = grp.userData.cz * this.chunkSize + halfSpan - HALF_WORLD - playerWz;
+      const isChunkVisible = (cx, cz) => {
+        const dx = cx * this.chunkSize + halfSpan - halfWorld - playerWx;
+        const dz = cz * this.chunkSize + halfSpan - halfWorld - playerWz;
         const camX = (dx - dz) * 0.7071;
         const camY = -(dx + dz) * 0.4204;
-        grp.visible =
-          Math.abs(camX) <= maxCamX &&
-          camY >= minCamY &&
-          camY <= maxCamY;
+        return Math.abs(camX) <= maxCamX && camY >= minCamY && camY <= maxCamY;
+      };
+
+      for (const key of this.visibleChunks) {
+        const grp = this.chunkGroups.get(key);
+        if (!grp || !isChunkVisible(grp.userData.cx, grp.userData.cz)) {
+          if (grp) grp.visible = false;
+          this.visibleChunks.delete(key);
+        }
+      }
+
+      const pgVis = this.worldToGrid(playerWx, playerWz);
+      const pcx = Math.floor(pgVis.gx / this.chunkSize);
+      const pcz = Math.floor(pgVis.gz / this.chunkSize);
+      const maxChunk = Math.ceil(this.world.size / this.chunkSize) - 1;
+      const maxGridRadius = Math.ceil(
+        (maxCamX / 1.4142 + Math.max(Math.abs(minCamY), maxCamY) / 0.8408) / this.chunkSize
+      ) + 1;
+
+      const minCx = Math.max(0, pcx - maxGridRadius);
+      const maxCx = Math.min(maxChunk, pcx + maxGridRadius);
+      const minCz = Math.max(0, pcz - maxGridRadius);
+      const maxCz = Math.min(maxChunk, pcz + maxGridRadius);
+
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        for (let cx = minCx; cx <= maxCx; cx++) {
+          if (!isChunkVisible(cx, cz)) continue;
+          const key = `${cx},${cz}`;
+          if (!this.builtChunks.has(key)) {
+            this._buildChunk(cx, cz);
+          }
+          const grp = this.chunkGroups.get(key);
+          if (grp) {
+            grp.visible = true;
+            this.visibleChunks.add(key);
+          }
+        }
       }
     }
 

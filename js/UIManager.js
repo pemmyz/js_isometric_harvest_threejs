@@ -1,9 +1,11 @@
 import { copyToClipboard } from './Clipboard.js';
 import {
   BACKPACK_PAGES,
+  BASE_WORLD_SIZE,
   CROPS,
   DEFAULT_OPTIONS,
   ITEMS,
+  MAP_SIZES,
   OPTION_META,
   SEASONS,
   SHOP_STOCK,
@@ -24,6 +26,7 @@ export class UIManager {
     this.inspectedSlot = null;
     this.currentBagPage = 0;
     this.shopTab = 'buy';
+    this.selectedMapScale = 1;
     this.onSleepConfirm = null;
     this.onManualSave = null;
     this.onOptionsChange = null;
@@ -268,7 +271,27 @@ export class UIManager {
     document.getElementById('confirm-modal').classList.remove('hidden');
   }
 
+  _renderMapSizePicker() {
+    const container = document.getElementById('map-size-options');
+    if (!container) return;
+    container.innerHTML = '';
+
+    for (const opt of MAP_SIZES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `retro-btn small map-size-btn ${this.selectedMapScale === opt.scale ? 'active' : ''}`;
+      btn.textContent = opt.label;
+      btn.title = `${opt.size}×${opt.size} tiles`;
+      btn.addEventListener('click', () => {
+        this.selectedMapScale = opt.scale;
+        this._renderMapSizePicker();
+      });
+      container.appendChild(btn);
+    }
+  }
+
   renderSaveSlots() {
+    this._renderMapSizePicker();
     const list = document.getElementById('save-slots-list');
     if (!list) return;
     list.innerHTML = '';
@@ -278,6 +301,7 @@ export class UIManager {
       const card = document.createElement('div');
 
       if (!summary) {
+        const chosen = MAP_SIZES.find((m) => m.scale === this.selectedMapScale) || MAP_SIZES[0];
         card.className = 'save-slot-card empty';
         card.innerHTML = `
           <div>
@@ -289,16 +313,19 @@ export class UIManager {
           </div>
         `;
         card.querySelector('[data-new]').addEventListener('click', () => {
-          if (this.onSelectNewSlot) this.onSelectNewSlot(i);
+          if (this.onSelectNewSlot) this.onSelectNewSlot(i, chosen.scale);
         });
       } else {
         const season = SEASONS[(summary.seasonIdx || 0) % SEASONS.length];
         const timeStr = this.formatPlaytime(summary.playtimeSeconds);
+        const mapSize = summary.size || BASE_WORLD_SIZE;
+        const mapScale = Math.max(1, Math.round(mapSize / BASE_WORLD_SIZE));
         card.className = 'save-slot-card';
         card.innerHTML = `
           <div>
             <div class="save-slot-title">Save Slot ${i + 1} — ${season.icon} ${season.name} Day ${summary.day}</div>
             <div class="save-slot-stats">
+              <span>🗺️ ${mapScale}x (${mapSize}×${mapSize})</span>
               <span>⏱ ${timeStr}</span>
               <span>📅 ${summary.totalDaysPassed} Days Past</span>
               <span>🪙 ${summary.gold} G</span>

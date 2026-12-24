@@ -6,7 +6,6 @@ import {
   ITEMS,
   TOOL_TIERS,
   TREE_TYPES,
-  WORLD_SIZE,
 } from './Config.js';
 import { PlayerActions } from './PlayerActions.js';
 import { PlayerBot } from './PlayerBot.js';
@@ -401,6 +400,7 @@ export class PlayerController {
     this.actionLock = 0;
     this.animName = 'idle';
     this.sceneWorld.setWalkMarker(0, 0, false);
+    this.sceneWorld.updatePlayerVisual(this.wx, this.wz, this.dir, this.animName, 0);
   }
 
   getGridPos() {
@@ -436,10 +436,10 @@ export class PlayerController {
       this._handleInteriorClick(ndcX, ndcY, camera);
       return;
     }
-    if (this.actionLock > 0 || !this.sceneWorld.groundMesh) return;
+    if (this.actionLock > 0 || !this.sceneWorld.groundGroup) return;
     this.mouseNdc.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.mouseNdc, camera);
-    const hits = this.raycaster.intersectObject(this.sceneWorld.groundMesh);
+    const hits = this.raycaster.intersectObject(this.sceneWorld.groundGroup, true);
     if (hits.length === 0) return;
 
     const pt = hits[0].point;
@@ -920,7 +920,7 @@ export class PlayerController {
     ];
     for (const [cx, cz] of checks) {
       const g = this.sceneWorld.worldToGrid(cx, cz);
-      if (g.gx < 0 || g.gz < 0 || g.gx >= WORLD_SIZE || g.gz >= WORLD_SIZE) return false;
+      if (g.gx < 0 || g.gz < 0 || g.gx >= this.world.size || g.gz >= this.world.size) return false;
       if (!this.world.isWalkable(g.gx, g.gz)) return false;
     }
     return true;
@@ -955,7 +955,7 @@ export class PlayerController {
   }
 
   _updateHover(camera) {
-    if (!this.sceneWorld.groundMesh) return;
+    if (!this.sceneWorld.groundGroup) return;
     const equipped = this.systems.getSelectedItem();
     if (equipped?.type === 'seed') {
       const pg = this.getGridPos();
@@ -969,7 +969,7 @@ export class PlayerController {
     }
 
     this.raycaster.setFromCamera(this.mouseNdc, camera);
-    const hits = this.raycaster.intersectObject(this.sceneWorld.groundMesh);
+    const hits = this.raycaster.intersectObject(this.sceneWorld.groundGroup, true);
     if (hits.length === 0) {
       this.hoveredTile = null;
       this.sceneWorld.setHoverTiles([]);

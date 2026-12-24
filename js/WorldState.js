@@ -1,6 +1,7 @@
 // --- WorldState.js ---
 
 import {
+  BASE_WORLD_SIZE,
   CROPS,
   ROCK_TYPES,
   TILE_STATE,
@@ -12,16 +13,22 @@ export const SAVE_SLOTS_COUNT = 5;
 const LEGACY_SAVE_KEY = 'forest_furrows_save_v1';
 
 export class WorldState {
-  constructor() {
-    this.size = WORLD_SIZE;
+  constructor(size = WORLD_SIZE) {
     this.tiles = [];
     this.droppedItems = [];
     this.nextUid = 1;
-    this.cabinOrigin = { gx: 34, gz: 32 }; // 2x2 footprint: 34..35, 32..33
-    this.binPos = { gx: 37, gz: 33 };
-    this.pondCenter = { gx: 44, gz: 38 };
-    this.spawnPos = { gx: 36, gz: 35 };
     this.activeSlot = 0;
+    this.setSize(size);
+  }
+
+  setSize(size = BASE_WORLD_SIZE) {
+    this.size = size;
+    const cx = Math.floor(this.size / 2);
+    const cz = Math.floor(this.size / 2);
+    this.cabinOrigin = { gx: cx - 2, gz: cz - 4 }; // 2x2 footprint: 34..35, 32..33 at 72x72
+    this.binPos = { gx: cx + 1, gz: cz - 3 };      // 37, 33 at 72x72
+    this.pondCenter = { gx: cx + 8, gz: cz + 2 };  // 44, 38 at 72x72
+    this.spawnPos = { gx: cx, gz: cz - 1 };        // 36, 35 at 72x72
   }
 
   _idx(gx, gz) {
@@ -58,13 +65,15 @@ export class WorldState {
     return a * (1 - u) * (1 - v) + b * u * (1 - v) + c * (1 - u) * v + d * u * v;
   }
 
-  generateNewWorld(seed = Math.floor(Math.random() * 100000)) {
+  generateNewWorld(seed = Math.floor(Math.random() * 100000), size = this.size) {
+    this.setSize(size);
     this.tiles = new Array(this.size * this.size);
     this.droppedItems = [];
     this.nextUid = 1;
 
-    const cx = 36;
-    const cz = 36;
+    const cx = Math.floor(this.size / 2);
+    const cz = Math.floor(this.size / 2);
+    const isOriginal = this.size === BASE_WORLD_SIZE;
 
     // 1. Initialize base tiles
     for (let z = 0; z < this.size; z++) {
@@ -146,9 +155,9 @@ export class WorldState {
         }
 
         const onPondPath =
-          x >= 37 &&
-          x <= 42 &&
-          Math.abs(z - (36 + (x - 37) * 0.35)) < 1.3;
+          x >= cx + 1 &&
+          x <= cx + 6 &&
+          Math.abs(z - (cz + (x - (cx + 1)) * 0.35)) < 1.3;
         if (onPondPath) {
           tile.state = TILE_STATE.UNTOUCHED;
           if (this._hash2(x, z, seed + 44) > 0.7) {
@@ -157,7 +166,7 @@ export class WorldState {
           continue;
         }
 
-        // Carve navigable corridors through the dense forest (N/S/E/W trails)
+        // Carve navigable corridors through the dense forest (N/S/E/W trails from middle cabin area to edges)
         const onWestCorridor = x < cx - 3 && x >= 4 && Math.abs(z - (cz + Math.sin(x * 0.25) * 1.6)) < 1.35;
         const onEastCorridor = x > this.pondCenter.gx + 2 && x < this.size - 4 && Math.abs(z - (this.pondCenter.gz + Math.sin(x * 0.2) * 1.4)) < 1.35;
         const onNorthCorridor = z < this.cabinOrigin.gz - 1 && z >= 4 && Math.abs(x - (cx + Math.cos(z * 0.24) * 1.6)) < 1.35;
@@ -185,6 +194,17 @@ export class WorldState {
         const groveNoise = this._noise(x, z, 14, seed + 202);
         const rand = this._hash2(x, z, seed + 303);
         const rand2 = this._hash2(x, z, seed + 404);
+
+        // On bigger maps (>1x), preserve the exact template while sprinkling natural outer glades in deep forest
+        if (!isOriginal && distCenter > 30 && forestNoise < 0.22 && groveNoise > 0.55) {
+          tile.state = TILE_STATE.UNTOUCHED;
+          if (rand > 0.76) {
+            tile.prop = { kind: rand2 > 0.5 ? 'flower' : 'grass', variant: Math.floor(rand2 * 3) };
+          } else if (rand < 0.06) {
+            this._placeRock(tile, 'small');
+          }
+          continue;
+        }
 
         const density = Math.min(0.68, 0.28 + forestNoise * 0.25 + (distCenter > 14 ? 0.14 : 0));
 
@@ -613,26 +633,34 @@ export class WorldState {
     else if (t.isShippingBin) entry.push('S');
     else entry.push(0);
 
-    entry.push(t.tree ? {
-      t: t.tree.type,
-      h: t.tree.hp,
-      s: t.tree.isStump ? 1 : 0,
-      sh: t.tree.stumpHp,
-      tt: t.tree.targetType || null,
-      sd: t.tree.saplingDays || 0,
-    } : 0);
+    if (t.tree) {
+      const treePack = { t: t.tree.type, h: t.tree.hp };
+      if (t.tree.isStump) {
+        treePack.s = 1;
+        treePack.sh = t.tree.stumpHp;
+      }
+      if (t.tree.targetType) treePack.tt = t.tree.targetType;
+      if (t.tree.saplingDays) treePack.sd = t.tree.saplingDays;
+      entry.push(treePack);
+    } else {
+      entry.push(0);
+    }
 
     entry.push(t.rock ? { t: t.rock.type, h: t.rock.hp } : 0);
     entry.push(t.crop ? { ...t.crop } : 0);
     entry.push(t.prop ? { ...t.prop } : 0);
     entry.push(t.decor ? { ...t.decor } : 0);
+
+    while (entry.length > 1 && entry[entry.length - 1] === 0) {
+      entry.pop();
+    }
     return entry;
   }
 
   _unpackTile(entry, gx, gz) {
-    const flag = entry[1];
-    const treeRaw = entry[2];
-    const rockRaw = entry[3];
+    const flag = entry[1] || 0;
+    const treeRaw = entry[2] || 0;
+    const rockRaw = entry[3] || 0;
 
     return {
       gx,
@@ -687,6 +715,7 @@ export class WorldState {
   exportWorldSnapshot(meta = {}) {
     return {
       version: 2,
+      size: this.size,
       tiles: this.tiles.map((t) => this._packTile(t)),
       droppedItems: this.droppedItems.map((d) => ({ ...d })),
       meta,
@@ -694,9 +723,14 @@ export class WorldState {
   }
 
   importWorldSnapshot(snapshot) {
-    if (!snapshot || !Array.isArray(snapshot.tiles) || snapshot.tiles.length !== this.size * this.size) {
+    if (!snapshot || !Array.isArray(snapshot.tiles)) return null;
+    const snapSize = Number.isInteger(snapshot.size)
+      ? snapshot.size
+      : Math.round(Math.sqrt(snapshot.tiles.length));
+    if (snapSize < BASE_WORLD_SIZE || snapSize * snapSize !== snapshot.tiles.length) {
       return null;
     }
+    this.setSize(snapSize);
     this.tiles = snapshot.tiles.map((entry, idx) =>
       this._unpackTile(entry, idx % this.size, Math.floor(idx / this.size))
     );
@@ -723,6 +757,7 @@ export class WorldState {
           const parsed = JSON.parse(legacy);
           const gs = parsed?.gameState || {};
           const meta = {
+            size: BASE_WORLD_SIZE,
             playtimeSeconds: gs.playtimeSeconds ?? 0,
             totalDaysPassed: gs.totalDaysPassed ?? Math.max(0, (gs.day ?? 1) - 1),
             day: gs.day ?? 1,
@@ -742,7 +777,8 @@ export class WorldState {
     const rawMeta = localStorage.getItem(WorldState.metaKey(slotIdx));
     if (rawMeta) {
       try {
-        return JSON.parse(rawMeta);
+        const parsed = JSON.parse(rawMeta);
+        return { size: BASE_WORLD_SIZE, ...parsed };
       } catch {
         // Fallback to full save parse
       }
@@ -753,7 +789,13 @@ export class WorldState {
     try {
       const data = JSON.parse(rawSave);
       const gs = data?.gameState || {};
+      const inferredSize = Number.isInteger(data?.size)
+        ? data.size
+        : Array.isArray(data?.tiles)
+          ? Math.round(Math.sqrt(data.tiles.length))
+          : BASE_WORLD_SIZE;
       return {
+        size: inferredSize || BASE_WORLD_SIZE,
         playtimeSeconds: gs.playtimeSeconds ?? 0,
         totalDaysPassed: gs.totalDaysPassed ?? 0,
         day: gs.day ?? 1,
@@ -782,12 +824,14 @@ export class WorldState {
     this.activeSlot = slotIdx;
     const payload = {
       version: 2,
+      size: this.size,
       tiles: this.tiles.map((t) => this._packTile(t)),
       droppedItems: this.droppedItems,
       gameState,
     };
 
     const meta = {
+      size: this.size,
       playtimeSeconds: gameState.playtimeSeconds ?? 0,
       totalDaysPassed: gameState.totalDaysPassed ?? 0,
       day: gameState.day ?? 1,
@@ -796,8 +840,12 @@ export class WorldState {
       level: gameState.level ?? 1,
     };
 
-    localStorage.setItem(WorldState.slotKey(slotIdx), JSON.stringify(payload));
-    localStorage.setItem(WorldState.metaKey(slotIdx), JSON.stringify(meta));
+    try {
+      localStorage.setItem(WorldState.slotKey(slotIdx), JSON.stringify(payload));
+      localStorage.setItem(WorldState.metaKey(slotIdx), JSON.stringify(meta));
+    } catch (err) {
+      console.warn('Failed to save world to localStorage:', err);
+    }
   }
 
   loadFromStorage(slotIdx = this.activeSlot) {
@@ -806,10 +854,15 @@ export class WorldState {
     if (!raw) return null;
     try {
       const data = JSON.parse(raw);
-      if (!data || !Array.isArray(data.tiles) || data.tiles.length !== this.size * this.size) {
+      if (!data || !Array.isArray(data.tiles)) return null;
+      const savedSize = Number.isInteger(data.size)
+        ? data.size
+        : Math.round(Math.sqrt(data.tiles.length));
+      if (savedSize < BASE_WORLD_SIZE || savedSize * savedSize !== data.tiles.length) {
         return null;
       }
 
+      this.setSize(savedSize);
       this.tiles = data.tiles.map((entry, idx) =>
         this._unpackTile(entry, idx % this.size, Math.floor(idx / this.size))
       );

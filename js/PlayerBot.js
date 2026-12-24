@@ -7,7 +7,6 @@ import {
   ROCK_TYPES,
   TILE_STATE,
   TOOL_TIERS,
-  WORLD_SIZE,
 } from './Config.js';
 
 export class PlayerBot {
@@ -365,13 +364,14 @@ export class PlayerBot {
   findNearestDrop(center, maxRadius, pg, now) {
     const maxR2 = Number.isFinite(maxRadius) ? maxRadius * maxRadius : Infinity;
     const hasSkips = this.skipTiles.size > 0;
+    const maxCoord = this.world.size - 1;
     let bestDrop = null;
     let bestDist = Infinity;
 
     for (const drop of this.world.droppedItems) {
       if (!this._canFitItem(drop.itemId)) continue;
-      const gx = Math.max(0, Math.min(WORLD_SIZE - 1, Math.floor(drop.gx)));
-      const gz = Math.max(0, Math.min(WORLD_SIZE - 1, Math.floor(drop.gz)));
+      const gx = Math.max(0, Math.min(maxCoord, Math.floor(drop.gx)));
+      const gz = Math.max(0, Math.min(maxCoord, Math.floor(drop.gz)));
       const dx = gx - center.gx;
       const dz = gz - center.gz;
       if (dx * dx + dz * dz > maxR2) continue;
@@ -400,14 +400,15 @@ export class PlayerBot {
   }
 
   _buildMaskPrefixSum(pred, now) {
-    const stride = WORLD_SIZE + 1;
+    const worldSize = this.world.size;
+    const stride = worldSize + 1;
     const sat = new Int32Array(stride * stride);
     const hasSkips = this.skipTiles.size > 0;
 
-    for (let z = 0; z < WORLD_SIZE; z++) {
+    for (let z = 0; z < worldSize; z++) {
       const row = (z + 1) * stride;
       const prevRow = z * stride;
-      for (let x = 0; x < WORLD_SIZE; x++) {
+      for (let x = 0; x < worldSize; x++) {
         let val = 0;
         const t = this.world.getTile(x, z);
         if (t && !t.isPond && !t.isCabin && !t.isShippingBin && pred(t)) {
@@ -425,12 +426,13 @@ export class PlayerBot {
   }
 
   _hasFullPatchCoveringTile(sat, tx, tz, size) {
-    const stride = WORLD_SIZE + 1;
+    const worldSize = this.world.size;
+    const stride = worldSize + 1;
     const target = size * size;
     const minX0 = Math.max(0, tx - size + 1);
-    const maxX0 = Math.min(WORLD_SIZE - size, tx);
+    const maxX0 = Math.min(worldSize - size, tx);
     const minZ0 = Math.max(0, tz - size + 1);
-    const maxZ0 = Math.min(WORLD_SIZE - size, tz);
+    const maxZ0 = Math.min(worldSize - size, tz);
 
     for (let z0 = minZ0; z0 <= maxZ0; z0++) {
       const r0 = z0 * stride;
@@ -631,12 +633,13 @@ export class PlayerBot {
   }
 
   scanCircle(center, maxRadius, pg, seedId, now, allowPartialFarm = false) {
+    const worldSize = this.world.size;
     const bounded = Number.isFinite(maxRadius);
-    const rCeil = bounded ? Math.ceil(maxRadius) : WORLD_SIZE;
+    const rCeil = bounded ? Math.ceil(maxRadius) : worldSize;
     const minX = Math.max(0, Math.floor(center.gx - rCeil));
-    const maxX = Math.min(WORLD_SIZE - 1, Math.ceil(center.gx + rCeil));
+    const maxX = Math.min(worldSize - 1, Math.ceil(center.gx + rCeil));
     const minZ = Math.max(0, Math.floor(center.gz - rCeil));
-    const maxZ = Math.min(WORLD_SIZE - 1, Math.ceil(center.gz + rCeil));
+    const maxZ = Math.min(worldSize - 1, Math.ceil(center.gz + rCeil));
     const maxR2 = bounded ? maxRadius * maxRadius : Infinity;
 
     const cfg = this.settings;

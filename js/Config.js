@@ -1,6 +1,14 @@
-export const WORLD_SIZE = 72; // 72x72 = 5,184 tiles
+export const BASE_WORLD_SIZE = 72;
+export const WORLD_SIZE = 72; // 72x72 = 5,184 tiles (default 1x)
 export const TILE_SIZE = 1;
 export const HALF_WORLD = WORLD_SIZE / 2;
+
+export const MAP_SIZES = [
+  { scale: 1, label: 'Original (1x)', size: 72 },
+  { scale: 2, label: 'Big (2x)', size: 144 },
+  { scale: 3, label: 'Bigger (3x)', size: 216 },
+  { scale: 4, label: 'Biggest (4x)', size: 288 },
+];
 
 export const BACKPACK_PAGES = 5;
 export const SLOTS_PER_PAGE = 24;

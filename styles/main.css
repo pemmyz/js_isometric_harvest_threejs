@@ -938,6 +938,38 @@ body {
   margin-bottom: 18px;
 }
 
+.map-size-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 8px 10px;
+  background: var(--parchment-dark);
+  border: 2px solid var(--wood-light);
+  border-radius: 5px;
+}
+
+.map-size-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.map-size-options {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.map-size-btn.active {
+  background: var(--accent-green);
+  color: #fff;
+  border-color: #1f4d1f;
+}
+
 .save-slots-list {
   display: flex;
   flex-direction: column;

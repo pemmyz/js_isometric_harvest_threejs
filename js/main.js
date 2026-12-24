@@ -2,7 +2,7 @@
 
 import * as THREE from 'three';
 import { AudioManager } from './AudioManager.js';
-import { DEFAULT_BOT_SETTINGS, DEFAULT_OPTIONS } from './Config.js';
+import { BASE_WORLD_SIZE, DEFAULT_BOT_SETTINGS, DEFAULT_OPTIONS } from './Config.js';
 import { GameSystems } from './GameSystems.js';
 import { NetworkClient } from './NetworkClient.js';
 import { PlayerController } from './PlayerController.js';
@@ -532,6 +532,7 @@ net.on('request_snapshot', () => {
 });
 
 net.on('world_snapshot', (msg) => {
+  const prevSize = worldState.size;
   const meta = worldState.importWorldSnapshot(msg.snapshot);
   if (meta) {
     systems.day = meta.day ?? systems.day;
@@ -539,7 +540,12 @@ net.on('world_snapshot', (msg) => {
     systems.minutesOfDay = meta.minutesOfDay ?? systems.minutesOfDay;
     systems.totalDaysPassed = meta.totalDaysPassed ?? systems.totalDaysPassed;
   }
-  sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id);
+  if (worldState.size !== prevSize) {
+    player.resetToSpawn();
+    camTarget.set(player.wx, 0, player.wz);
+    camTarget2.set(player.p2.wx, 0, player.p2.wz);
+  }
+  sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id, player.wx, player.wz);
   ui.refreshAll();
   ui.toast('World synchronized with host!', 'good');
 });
@@ -571,7 +577,7 @@ net.on('sleep_advance', (msg) => {
   if (typeof msg.isRaining === 'boolean') systems.isRaining = msg.isRaining;
   systems.energy = systems.maxEnergy;
   systems.hp = systems.maxHp;
-  sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id);
+  sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id, player.wx, player.wz);
   audio.play('sleep');
   ui.refreshAll();
   ui.toast(`Homestead rested! Advanced to ${systems.getCurrentSeason().name} Day ${systems.day}.`, 'good');
@@ -705,7 +711,7 @@ const camTarget2 = new THREE.Vector3(player.p2.wx, 0, player.p2.wz);
 // 5. Sleep, Season Transition & Save Hooks
 function handleSleep(fainted = false) {
   const res = systems.sleepAndAdvanceDay(fainted);
-  sceneWorld.rebuildAllObjects(res.season.id);
+  sceneWorld.rebuildAllObjects(res.season.id, player.wx, player.wz);
   audio.play('sleep');
   ui.refreshAll();
 
@@ -745,21 +751,23 @@ ui.onManualSave = () => {
 };
 
 // 6. Title Screen Save Slots (5 Local Slots)
-ui.onSelectNewSlot = (slotIdx) => {
+ui.onSelectNewSlot = (slotIdx, mapScale = 1) => {
   audio.unlock();
   setBotModeEnabled(false);
+  const scale = Number(mapScale) || 1;
+  const size = BASE_WORLD_SIZE * scale;
   worldState.activeSlot = slotIdx;
-  worldState.generateNewWorld();
+  worldState.generateNewWorld(undefined, size);
   systems.resetNewGame();
   player.resetToSpawn();
-  sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id);
+  sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id, player.wx, player.wz);
   camTarget.set(player.wx, 0, player.wz);
   camTarget2.set(player.p2.wx, 0, player.p2.wz);
   gameStarted = true;
   ui.showHUD();
   syncBotMenuUI();
   worldState.saveToStorage(systems.exportState(), slotIdx);
-  ui.toast(`Slot ${slotIdx + 1}: New Homestead started!`, 'good');
+  ui.toast(`Slot ${slotIdx + 1}: New ${scale}x Homestead (${size}×${size}) started!`, 'good');
 };
 
 ui.onSelectLoadSlot = (slotIdx) => {
@@ -768,7 +776,7 @@ ui.onSelectLoadSlot = (slotIdx) => {
   if (saved) {
     systems.importState(saved);
     player.resetToSpawn();
-    sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id);
+    sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id, player.wx, player.wz);
     camTarget.set(player.wx, 0, player.wz);
     camTarget2.set(player.p2.wx, 0, player.p2.wz);
     gameStarted = true;
@@ -777,7 +785,7 @@ ui.onSelectLoadSlot = (slotIdx) => {
     ui.toast(`Slot ${slotIdx + 1}: Loaded ${systems.getCurrentSeason().name} Day ${systems.day}.`, 'good');
   } else {
     ui.toast('Save data was unreadable. Starting a new homestead.', 'warn');
-    ui.onSelectNewSlot(slotIdx);
+    ui.onSelectNewSlot(slotIdx, ui.selectedMapScale || 1);
   }
 };
 
