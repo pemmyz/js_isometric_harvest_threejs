@@ -11,6 +11,7 @@ import {
 
 export const SAVE_SLOTS_COUNT = 5;
 const LEGACY_SAVE_KEY = 'forest_furrows_save_v1';
+const GZIP_PREFIX = 'gz1:';
 
 const V3_TREE_TO_CHAR = {
   small: 's',
@@ -66,12 +67,27 @@ const V3_CHAR_TO_EMPTY_STATE = {
   v: TILE_STATE.HARVESTED,
 };
 
+const V3_CROP_TO_CODE = {
+  turnip: 0,
+  carrot: 1,
+  potato: 2,
+  strawberry: 3,
+  tomato: 4,
+  corn: 5,
+  cabbage: 6,
+  pumpkin: 7,
+};
+const V3_CODE_TO_CROP = Object.fromEntries(
+  Object.entries(V3_CROP_TO_CODE).map(([k, v]) => [v, k])
+);
+
 export class WorldState {
   constructor(size = WORLD_SIZE) {
     this.tiles = [];
     this.droppedItems = [];
     this.nextUid = 1;
     this.activeSlot = 0;
+    this._saveQueue = Promise.resolve();
     this.setSize(size);
   }
 
@@ -749,6 +765,52 @@ export class WorldState {
     };
   }
 
+  _packCropCompact(crop) {
+    const stage = crop.stage || 0;
+    const code = Object.prototype.hasOwnProperty.call(V3_CROP_TO_CODE, crop.cropId)
+      ? V3_CROP_TO_CODE[crop.cropId]
+      : crop.cropId;
+    const arr = [
+      code,
+      stage,
+      crop.progressDays ? Math.round(crop.progressDays * 100) / 100 : 0,
+      crop.wateredToday ? 1 : 0,
+      crop.daysPlanted || 0,
+      crop.wateredDays || 0,
+      crop.outOfSeasonExtra || 0,
+      crop.cropUid || 0,
+      crop.sproutTimer ? Math.round(crop.sproutTimer * 100) / 100 : 0,
+    ];
+
+    if (crop.fullyGrown !== undefined && Boolean(crop.fullyGrown) !== (stage >= 4)) {
+      arr.push(crop.fullyGrown ? 1 : 0);
+    }
+
+    while (arr.length > 1 && arr[arr.length - 1] === 0) {
+      arr.pop();
+    }
+    return arr;
+  }
+
+  _unpackCropCompact(raw) {
+    if (!Array.isArray(raw)) return { ...raw };
+    const stage = raw[1] || 0;
+    const cropId = typeof raw[0] === 'number' ? (V3_CODE_TO_CROP[raw[0]] ?? 'turnip') : raw[0];
+    const crop = {
+      cropId,
+      stage,
+      progressDays: raw[2] || 0,
+      wateredToday: Boolean(raw[3]),
+      daysPlanted: raw[4] || 0,
+      wateredDays: raw[5] || 0,
+      outOfSeasonExtra: raw[6] || 0,
+      sproutTimer: raw[8] || 0,
+      fullyGrown: raw[9] !== undefined ? Boolean(raw[9]) : stage >= 4,
+    };
+    if (raw[7]) crop.cropUid = raw[7];
+    return crop;
+  }
+
   _encodeTilesV3() {
     let stream = '';
     const extra = [];
@@ -822,8 +884,12 @@ export class WorldState {
         }
       }
 
+      const packed = this._packTile(t);
+      if (t.crop && packed[4]) {
+        packed[4] = this._packCropCompact(t.crop);
+      }
       stream += 'x';
-      extra.push(this._packTile(t));
+      extra.push(packed);
     }
 
     flushRun();
@@ -927,7 +993,11 @@ export class WorldState {
       } else if (ch === 'x') {
         const entry = extraArr[extraIdx++];
         if (!Array.isArray(entry)) return null;
-        tiles[tileIdx++] = this._unpackTile(entry, gx, gz);
+        const unpacked = this._unpackTile(entry, gx, gz);
+        if (unpacked.crop) {
+          unpacked.crop = this._unpackCropCompact(unpacked.crop);
+        }
+        tiles[tileIdx++] = unpacked;
       } else {
         return null;
       }
@@ -1026,7 +1096,7 @@ export class WorldState {
     }
 
     const rawSave = localStorage.getItem(WorldState.slotKey(slotIdx));
-    if (!rawSave) return null;
+    if (!rawSave || rawSave.startsWith(GZIP_PREFIX)) return null;
     try {
       const data = JSON.parse(rawSave);
       const gs = data?.gameState || {};
@@ -1094,14 +1164,45 @@ export class WorldState {
     };
   }
 
+  static _bytesToBase64(bytes) {
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+
+  static _base64ToBytes(base64) {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  static async _gzipToBase64(text) {
+    const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
+    const buffer = await new Response(stream).arrayBuffer();
+    return GZIP_PREFIX + WorldState._bytesToBase64(new Uint8Array(buffer));
+  }
+
+  static async _gunzipFromBase64(raw) {
+    const bytes = WorldState._base64ToBytes(raw.slice(GZIP_PREFIX.length));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return await new Response(stream).text();
+  }
+
   saveToStorage(gameState, slotIdx = this.activeSlot) {
     if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= SAVE_SLOTS_COUNT) {
-      return false;
+      return Promise.resolve(false);
     }
 
     const slotKey = WorldState.slotKey(slotIdx);
     const metaKey = WorldState.metaKey(slotIdx);
 
+    // Snapshot synchronously so mutations during async compression cannot corrupt the save
     const { stream, extra } = this._encodeTilesV3();
     const payload = {
       version: 3,
@@ -1125,44 +1226,73 @@ export class WorldState {
     const serializedPayload = JSON.stringify(payload);
     const serializedMeta = JSON.stringify(meta);
 
-    // Keep previous data for ONLY this slot so a failed write can roll back cleanly
-    const prevPayload = localStorage.getItem(slotKey);
-    const prevMeta = localStorage.getItem(metaKey);
+    const runSave = async () => {
+      let dataToStore = serializedPayload;
+      if (typeof CompressionStream === 'function') {
+        try {
+          const compressed = await WorldState._gzipToBase64(serializedPayload);
+          if (compressed.length < serializedPayload.length) {
+            dataToStore = compressed;
+          }
+        } catch (err) {
+          console.warn('Gzip compression failed, falling back to plain v3 JSON:', err);
+        }
+      }
 
-    try {
-      // Remove only this slot's previous save first so overwriting doesn't need 2x quota
-      localStorage.removeItem(slotKey);
-      localStorage.removeItem(metaKey);
+      // Read rollback snapshot inside the queue so it reflects the latest committed save
+      const prevPayload = localStorage.getItem(slotKey);
+      const prevMeta = localStorage.getItem(metaKey);
 
-      localStorage.setItem(slotKey, serializedPayload);
-      localStorage.setItem(metaKey, serializedMeta);
-      return true;
-    } catch (err) {
       try {
         localStorage.removeItem(slotKey);
         localStorage.removeItem(metaKey);
-        if (prevPayload !== null) localStorage.setItem(slotKey, prevPayload);
-        if (prevMeta !== null) localStorage.setItem(metaKey, prevMeta);
-      } catch {
-        // Ignore rollback errors
+
+        localStorage.setItem(slotKey, dataToStore);
+        localStorage.setItem(metaKey, serializedMeta);
+        return true;
+      } catch (err) {
+        try {
+          localStorage.removeItem(slotKey);
+          localStorage.removeItem(metaKey);
+          if (prevPayload !== null) localStorage.setItem(slotKey, prevPayload);
+          if (prevMeta !== null) localStorage.setItem(metaKey, prevMeta);
+        } catch {
+          // Ignore rollback errors
+        }
+        console.warn(
+          `Failed to save slot ${slotIdx + 1} (${dataToStore.length} chars, raw ${serializedPayload.length} chars) to localStorage:`,
+          err
+        );
+        return false;
       }
-      console.warn(
-        `Failed to save slot ${slotIdx + 1} (${serializedPayload.length} chars) to localStorage:`,
-        err
-      );
-      return false;
-    }
+    };
+
+    // Serialize async writes so auto-saves and manual saves never race
+    const promise = this._saveQueue.then(runSave, runSave);
+    this._saveQueue = promise.catch(() => false);
+    return promise;
   }
 
-  loadFromStorage(slotIdx = this.activeSlot) {
+  async loadFromStorage(slotIdx = this.activeSlot) {
     if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= SAVE_SLOTS_COUNT) {
       return null;
     }
     this.activeSlot = slotIdx;
+    await this._saveQueue;
+
     const raw = localStorage.getItem(WorldState.slotKey(slotIdx));
     if (!raw) return null;
     try {
-      const data = JSON.parse(raw);
+      let jsonText = raw;
+      if (raw.startsWith(GZIP_PREFIX)) {
+        if (typeof DecompressionStream !== 'function') {
+          console.warn('Browser does not support DecompressionStream to read gzipped save.');
+          return null;
+        }
+        jsonText = await WorldState._gunzipFromBase64(raw);
+      }
+
+      const data = JSON.parse(jsonText);
       if (!data) return null;
 
       let loadedTiles = null;
@@ -1189,9 +1319,14 @@ export class WorldState {
       this.setSize(savedSize);
       this.tiles = loadedTiles;
       this.droppedItems = data.droppedItems || [];
-      this.nextUid = this.droppedItems.reduce((m, d) => Math.max(m, d.uid + 1), 1);
+      let maxUid = this.droppedItems.reduce((m, d) => Math.max(m, d.uid), 0);
+      for (const t of loadedTiles) {
+        if (t.crop?.cropUid > maxUid) maxUid = t.crop.cropUid;
+      }
+      this.nextUid = maxUid + 1;
       return data.gameState || null;
-    } catch {
+    } catch (err) {
+      console.warn(`Failed to load slot ${slotIdx + 1}:`, err);
       return null;
     }
   }

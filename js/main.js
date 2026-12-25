@@ -958,16 +958,23 @@ function handleSleep(fainted = false) {
       `Good morning! ${res.planted} planted • ${res.watered} watered • ${res.grown} grew • ${res.mature} newly ripe (${res.totalMature} ready).`,
       'good'
     );
-  } else if (res.savedOk) {
-    ui.toast(`Morning of ${res.season.name} Day ${systems.day}. Saved to Slot ${worldState.activeSlot + 1}.`, 'good');
   } else {
-    ui.toast(`Morning of ${res.season.name} Day ${systems.day} — Save failed (storage full).`, 'warn');
+    ui.toast(`Morning of ${res.season.name} Day ${systems.day}. Saving to Slot ${worldState.activeSlot + 1}...`);
   }
+
+  res.savePromise?.then((savedOk) => {
+    if (!savedOk) {
+      audio.play('error');
+      ui.toast('Save failed: browser storage full. Clear an old slot in Main Menu or Options.', 'warn');
+    } else if (!fainted && !res.seasonChanged && !res.isRaining && res.planted === 0) {
+      ui.toast(`Saved to Slot ${worldState.activeSlot + 1}!`, 'good');
+    }
+  });
 }
 
 ui.onSleepConfirm = () => handleSleep(false);
-ui.onManualSave = () => {
-  const savedOk = worldState.saveToStorage(systems.exportState(), worldState.activeSlot);
+ui.onManualSave = async () => {
+  const savedOk = await worldState.saveToStorage(systems.exportState(), worldState.activeSlot);
   if (savedOk) {
     audio.play('pickup');
     ui.toast(`Saved to Slot ${worldState.activeSlot + 1}!`, 'good');
@@ -1000,36 +1007,44 @@ ui.onSelectNewSlot = (slotIdx, mapScale = ui.selectedMapScale || 1) => {
   ui.refreshP2HUD(player.p2);
   syncBotMenuUI();
   syncP2BotMenuUI();
-  const savedOk = worldState.saveToStorage(systems.exportState(), slotIdx);
-  if (!savedOk) {
-    ui.toast(`Started ${scale}x (${size}×${size}), but storage is full — clear another slot to save.`, 'warn');
-  } else {
-    ui.toast(`Slot ${slotIdx + 1}: New ${scale}x Homestead (${size}×${size}) started!`, 'good');
-  }
+  worldState.saveToStorage(systems.exportState(), slotIdx).then((savedOk) => {
+    if (!savedOk) {
+      ui.toast(`Started ${scale}x (${size}×${size}), but storage is full — clear another slot to save.`, 'warn');
+    } else {
+      ui.toast(`Slot ${slotIdx + 1}: New ${scale}x Homestead (${size}×${size}) started!`, 'good');
+    }
+  });
 };
 
-ui.onSelectLoadSlot = (slotIdx) => {
+let isLoadingSlot = false;
+ui.onSelectLoadSlot = async (slotIdx) => {
+  if (isLoadingSlot) return;
+  isLoadingSlot = true;
   audio.unlock();
-  const saved = worldState.loadFromStorage(slotIdx);
-  if (saved) {
-    systems.importState(saved);
-    if (isDevModeActive()) {
-      systems.upgradeAllToolsToMax();
+  try {
+    const saved = await worldState.loadFromStorage(slotIdx);
+    if (saved) {
+      systems.importState(saved);
+      if (isDevModeActive()) {
+        systems.upgradeAllToolsToMax();
+      }
+      player.resetToSpawn();
+      sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id, player.wx, player.wz);
+      camTarget.set(player.wx, 0, player.wz);
+      camTarget2.set(player.p2.wx, 0, player.p2.wz);
+      gameStarted = true;
+      syncLayoutClasses();
+      ui.showHUD();
+      ui.refreshP2HUD(player.p2);
+      syncBotMenuUI();
+      syncP2BotMenuUI();
+      ui.toast(`Slot ${slotIdx + 1}: Loaded ${systems.getCurrentSeason().name} Day ${systems.day}.`, 'good');
+    } else {
+      ui.toast('Save data was unreadable. Starting a new homestead.', 'warn');
+      ui.onSelectNewSlot(slotIdx, ui.selectedMapScale || 1);
     }
-    player.resetToSpawn();
-    sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id, player.wx, player.wz);
-    camTarget.set(player.wx, 0, player.wz);
-    camTarget2.set(player.p2.wx, 0, player.p2.wz);
-    gameStarted = true;
-    syncLayoutClasses();
-    ui.showHUD();
-    ui.refreshP2HUD(player.p2);
-    syncBotMenuUI();
-    syncP2BotMenuUI();
-    ui.toast(`Slot ${slotIdx + 1}: Loaded ${systems.getCurrentSeason().name} Day ${systems.day}.`, 'good');
-  } else {
-    ui.toast('Save data was unreadable. Starting a new homestead.', 'warn');
-    ui.onSelectNewSlot(slotIdx, ui.selectedMapScale || 1);
+  } finally {
+    isLoadingSlot = false;
   }
 };
 
@@ -1039,10 +1054,11 @@ ui.renderSaveSlots();
 const urlParams = new URLSearchParams(window.location.search);
 const autoJoinCode = urlParams.get('join') || urlParams.get('room');
 if (autoJoinCode) {
-  ui.onSelectLoadSlot(0);
-  ui.openCoopModal();
-  ui.setCoopStatus(`Auto-connecting to room ${autoJoinCode}...`);
-  net.joinRoom(autoJoinCode);
+  ui.onSelectLoadSlot(0).then(() => {
+    ui.openCoopModal();
+    ui.setCoopStatus(`Auto-connecting to room ${autoJoinCode}...`);
+    net.joinRoom(autoJoinCode);
+  });
 }
 
 // 8. Input Listeners (Keyboard, Mouse & Touch)
