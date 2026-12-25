@@ -375,6 +375,25 @@ export class UIManager {
 
       list.appendChild(card);
     }
+
+    this._renderStorageUsage();
+  }
+
+  _formatBytes(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  _renderStorageUsage() {
+    const el = document.getElementById('storage-usage');
+    if (!el) return;
+    const { savesBytes, settingsBytes, totalBytes } = WorldState.getStorageUsage();
+    el.innerHTML = `
+      <span>💾 Saves: <strong>${this._formatBytes(savesBytes)}</strong></span>
+      <span>⚙️ Settings: <strong>${this._formatBytes(settingsBytes)}</strong></span>
+      <span>📦 Total: <strong>${this._formatBytes(totalBytes)}</strong></span>
+    `;
   }
 
   showHUD() {

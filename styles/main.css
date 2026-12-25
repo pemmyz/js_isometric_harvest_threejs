@@ -1055,6 +1055,25 @@ body {
   flex-shrink: 0;
 }
 
+.storage-usage {
+  margin-top: 12px;
+  padding: 8px 12px;
+  background: var(--parchment-dark);
+  border: 2px solid var(--wood-light);
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.storage-usage strong {
+  color: var(--ink);
+}
+
 @media (max-width: 640px) {
   .save-slot-card {
     flex-direction: column;

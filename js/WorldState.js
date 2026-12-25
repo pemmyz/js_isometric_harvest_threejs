@@ -1061,6 +1061,39 @@ export class WorldState {
     localStorage.removeItem(LEGACY_SAVE_KEY);
   }
 
+  static getStorageUsage() {
+    let savesBytes = 0;
+    let settingsBytes = 0;
+
+    try {
+      const saveKeys = new Set([LEGACY_SAVE_KEY]);
+      for (let i = 0; i < SAVE_SLOTS_COUNT; i++) {
+        saveKeys.add(WorldState.slotKey(i));
+        saveKeys.add(WorldState.metaKey(i));
+      }
+
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key || !key.startsWith('forest_furrows_')) continue;
+        const val = localStorage.getItem(key) || '';
+        const bytes = (key.length + val.length) * 2; // UTF-16 storage size
+        if (saveKeys.has(key)) {
+          savesBytes += bytes;
+        } else {
+          settingsBytes += bytes;
+        }
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+
+    return {
+      savesBytes,
+      settingsBytes,
+      totalBytes: savesBytes + settingsBytes,
+    };
+  }
+
   saveToStorage(gameState, slotIdx = this.activeSlot) {
     if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= SAVE_SLOTS_COUNT) {
       return false;
