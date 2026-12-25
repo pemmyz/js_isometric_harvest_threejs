@@ -1030,6 +1030,7 @@ ui.onSelectNewSlot = (slotIdx, mapScale = ui.selectedMapScale || 1) => {
   sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id, player.wx, player.wz);
   camTarget.set(player.wx, 0, player.wz);
   camTarget2.set(player.p2.wx, 0, player.p2.wz);
+  fpsHistory.length = 0;
   gameStarted = true;
   syncLayoutClasses();
   ui.showHUD();
@@ -1065,6 +1066,7 @@ ui.onSelectLoadSlot = async (slotIdx) => {
       sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id, player.wx, player.wz);
       camTarget.set(player.wx, 0, player.wz);
       camTarget2.set(player.p2.wx, 0, player.p2.wz);
+      fpsHistory.length = 0;
       gameStarted = true;
       syncLayoutClasses();
       ui.showHUD();
@@ -1224,6 +1226,7 @@ timer.connect(document);
 let hudTick = 0;
 let fpsFrames = 0;
 let fpsTimer = 0;
+const fpsHistory = [];
 let netSyncTimer = 0;
 let rainWaterTimer = 0;
 
@@ -1401,7 +1404,17 @@ renderer.setAnimationLoop(() => {
   fpsFrames++;
   fpsTimer += dt;
   if (fpsTimer >= 0.5) {
-    ui.updateFps(Math.round(fpsFrames / fpsTimer));
+    const currentFps = Math.round(fpsFrames / fpsTimer);
+    if (gameStarted) {
+      fpsHistory.push(currentFps);
+      if (fpsHistory.length > 10) {
+        fpsHistory.shift();
+      }
+    }
+    const avgFps = fpsHistory.length > 0
+      ? Math.round(fpsHistory.reduce((sum, v) => sum + v, 0) / fpsHistory.length)
+      : currentFps;
+    ui.updateFps(currentFps, avgFps);
     fpsFrames = 0;
     fpsTimer = 0;
   }

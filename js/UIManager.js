@@ -53,6 +53,8 @@ export class UIManager {
     this._confirmAction = null;
     this._lastPrompt = null;
     this._chatEntries = new Map(); // msgId -> status span element
+    this.currentFps = 0;
+    this.avgFps = 0;
 
     this._bindEvents();
   }
@@ -346,6 +348,7 @@ export class UIManager {
       if (el) el.textContent = String(val);
     };
 
+    setTxt('stat-fps', this.currentFps ? `${this.currentFps} / ${this.avgFps}` : '-- / --');
     setTxt('stat-save-size', this._formatBytes(slotBytes));
     setTxt('stat-fallen-trees', stats.fallenTrees || 0);
     setTxt('stat-collected-trees', stats.collectedTrees || 0);
@@ -697,9 +700,15 @@ export class UIManager {
     }
   }
 
-  updateFps(fps) {
+  updateFps(fps, avgFps = fps) {
+    this.currentFps = fps;
+    this.avgFps = avgFps;
     const el = document.getElementById('options-fps');
     if (el) el.textContent = `FPS: ${fps}`;
+    const statEl = document.getElementById('stat-fps');
+    if (statEl && this.isStatsOpen()) {
+      statEl.textContent = `${fps} / ${avgFps}`;
+    }
   }
 
   setCarrying(flag) {
