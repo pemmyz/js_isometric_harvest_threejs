@@ -53,7 +53,20 @@ export class PlayerController {
       animName: 'idle',
       animTime: 0,
       actionLock: 0,
+      hp: 100,
+      maxHp: 100,
+      energy: 100,
+      maxEnergy: 100,
+      xp: 0,
+      level: 1,
+      selectedQuickIdx: 0,
+      path: [],
+      moveTarget: null,
+      hoveredTile: null,
+      carryingStone: false,
+      inInterior: false,
     };
+    this.p2Options = { botMode: false };
     this.remoteP2 = {
       active: false,
       wx: spawn.x + 1.0,
@@ -71,9 +84,130 @@ export class PlayerController {
     this.lastClickedTile = null;
     this.gamepadActionCooldown = 0;
 
-    // Sub-modules: Actions/Farming & Bot Mode AI
+    // Sub-modules: Actions/Farming & Bot Mode AI (P1)
     this.actions = new PlayerActions(this);
     this.bot = new PlayerBot(this, this.actions);
+
+    // Independent P2 systems wrapper, actor proxy, Actions & Bot
+    const self = this;
+    this.p2Systems = {
+      get world() { return self.world; },
+      get options() { return self.p2Options; },
+      get slots() { return self.systems.slots; },
+      get toolTiers() { return self.systems.toolTiers; },
+      get waterLevel() { return self.systems.waterLevel; },
+      set waterLevel(v) { self.systems.waterLevel = v; },
+      get isRaining() { return self.systems.isRaining; },
+      get minutesOfDay() { return self.systems.minutesOfDay; },
+      get selectedQuickIdx() { return self.p2.selectedQuickIdx; },
+      set selectedQuickIdx(v) { self.p2.selectedQuickIdx = v; },
+      get hp() { return self.p2.hp; },
+      set hp(v) { self.p2.hp = v; },
+      get maxHp() { return self.p2.maxHp; },
+      set maxHp(v) { self.p2.maxHp = v; },
+      get energy() { return self.p2.energy; },
+      set energy(v) { self.p2.energy = v; },
+      get maxEnergy() { return self.p2.maxEnergy; },
+      set maxEnergy(v) { self.p2.maxEnergy = v; },
+      getSelectedItem: () => {
+        const slot = self.systems.slots[self.p2.selectedQuickIdx];
+        return slot ? ITEMS[slot.itemId] : null;
+      },
+      getItemCount: (id) => self.systems.getItemCount(id),
+      addItem: (id, qty) => self.systems.addItem(id, qty),
+      consumeItem: (id, qty) => self.systems.consumeItem(id, qty),
+      eatItem: (id) => {
+        const def = ITEMS[id];
+        if (!def || (!def.energyGain && !def.hpGain)) return false;
+        if (!self.systems.consumeItem(id, 1)) return false;
+        self.p2.energy = Math.min(self.p2.maxEnergy, self.p2.energy + (def.energyGain || 0));
+        self.p2.hp = Math.min(self.p2.maxHp, self.p2.hp + (def.hpGain || 0));
+        return true;
+      },
+      getCurrentSeason: () => self.systems.getCurrentSeason(),
+      hasEnergy: (amt) => (self.p2Options?.devNoTired ? true : self.p2.energy >= amt),
+      consumeEnergy: (amt) => {
+        if (self.p2Options?.devNoTired) {
+          self.p2.energy = self.p2.maxEnergy;
+          return;
+        }
+        self.p2.energy = Math.max(0, self.p2.energy - amt);
+      },
+      addXp: (amt) => {
+        self.p2.xp += amt;
+        const needed = self.p2.level * 100;
+        if (self.p2.xp >= needed) {
+          self.p2.xp -= needed;
+          self.p2.level += 1;
+          self.p2.maxEnergy += 5;
+          self.p2.maxHp += 5;
+          self.p2.energy = Math.min(self.p2.maxEnergy, self.p2.energy + 25);
+          self.p2.hp = Math.min(self.p2.maxHp, self.p2.hp + 25);
+          return true;
+        }
+        return false;
+      },
+    };
+
+    this.p2Actor = {
+      isP2: true,
+      get world() { return self.world; },
+      get sceneWorld() { return self.sceneWorld; },
+      get systems() { return self.p2Systems; },
+      get audio() { return self.audio; },
+      get ui() { return self.ui; },
+      get options() { return self.p2Options; },
+      get bot() { return self.p2Bot; },
+      get wx() { return self.p2.wx; },
+      set wx(v) { self.p2.wx = v; },
+      get wz() { return self.p2.wz; },
+      set wz(v) { self.p2.wz = v; },
+      get dir() { return self.p2.dir; },
+      set dir(v) { self.p2.dir = v; },
+      get animName() { return self.p2.animName; },
+      set animName(v) { self.p2.animName = v; },
+      get actionLock() { return self.p2.actionLock; },
+      set actionLock(v) { self.p2.actionLock = v; },
+      get path() { return self.p2.path; },
+      set path(v) { self.p2.path = v; },
+      get moveTarget() { return self.p2.moveTarget; },
+      set moveTarget(v) { self.p2.moveTarget = v; },
+      get hoveredTile() { return self.p2.hoveredTile; },
+      set hoveredTile(v) { self.p2.hoveredTile = v; },
+      get carryingStone() { return self.p2.carryingStone; },
+      set carryingStone(v) { self.p2.carryingStone = v; },
+      get inInterior() { return false; },
+      getGridPos: () => self.sceneWorld.worldToGrid(self.p2.wx, self.p2.wz),
+      _canStandAt: (wx, wz) => self._canStandAt(wx, wz),
+      faceTarget: (gx, gz) => {
+        const pt = self.sceneWorld.gridToWorld(gx, gz);
+        const dx = pt.x - self.p2.wx;
+        const dz = pt.z - self.p2.wz;
+        if (Math.abs(dx) < 0.05 && Math.abs(dz) < 0.05) return;
+        const sx = dx - dz;
+        const sy = dx + dz;
+        self.p2.dir = Math.abs(sx) > Math.abs(sy) ? (sx > 0 ? 3 : 1) : (sy > 0 ? 0 : 2);
+      },
+      getTargetCoords: (useMouse) => {
+        const pg = self.sceneWorld.worldToGrid(self.p2.wx, self.p2.wz);
+        if (useMouse && self.p2.hoveredTile) {
+          const wp = self.sceneWorld.gridToWorld(self.p2.hoveredTile.gx, self.p2.hoveredTile.gz);
+          if (Math.hypot(wp.x - self.p2.wx, wp.z - self.p2.wz) <= 2.5) return self.p2.hoveredTile;
+        }
+        return pg;
+      },
+      enterInterior: () => {
+        self.p2Bot.goHomeRequested = false;
+        self.ui.toast('P2 arrived at Cozy Cabin.');
+      },
+      exitInterior: () => {},
+      collectNearbyDrops: (radius = 0.85) => self._collectDropsFor(self.p2.wx, self.p2.wz, radius),
+      emitTileUpdate: (t) => self.emitTileUpdate(t),
+      emitTileUpdates: (ts) => self.emitTileUpdates(ts),
+      emitDropsSync: () => self.emitDropsSync(),
+    };
+    this.p2Actions = new PlayerActions(this.p2Actor);
+    this.p2Bot = new PlayerBot(this.p2Actor, this.p2Actions);
 
     // Hook tree fall completion
     this.sceneWorld.onTreeFallComplete = (tile) => {
@@ -97,6 +231,32 @@ export class PlayerController {
 
   set botStatus(value) {
     this.bot.status = value;
+  }
+
+  get p2BotStatus() {
+    return this.p2Bot.status;
+  }
+
+  setP2BotEnabled(enabled) {
+    const prev = Boolean(this.p2Options.botMode);
+    this.p2Options.botMode = Boolean(enabled);
+    this.p2Bot.onModeChange(Boolean(enabled), prev);
+  }
+
+  setP2BotSettings(settings) {
+    this.p2Bot.setSettings(settings);
+  }
+
+  recenterP2BotOrigin(showToast = true) {
+    this.p2Bot.recenter(showToast);
+  }
+
+  goHomeP1() {
+    return this.bot.goHome();
+  }
+
+  goHomeP2() {
+    return this.p2Bot.goHome();
   }
 
   setOnlineMode(enabled) {
@@ -151,6 +311,7 @@ export class PlayerController {
   setOptions(options) {
     const prevBot = this.options.botMode;
     this.options = { ...options };
+    this.p2Options = { ...options, botMode: Boolean(this.p2Options.botMode) };
     this.systems.options = this.options;
     this.bot.onModeChange(Boolean(this.options.botMode), Boolean(prevBot));
   }
@@ -166,6 +327,7 @@ export class PlayerController {
   enterInterior() {
     this.outdoorReturn = { wx: this.wx, wz: this.wz };
     this.inInterior = true;
+    this.bot.goHomeRequested = false;
     this.wx = 0;
     this.wz = 1.65;
     this.dir = 2; // facing into the room
@@ -391,6 +553,11 @@ export class PlayerController {
     this.interiorTarget = null;
     this.p2.wx = spawn.x + 1.0;
     this.p2.wz = spawn.z;
+    this.p2.path = [];
+    this.p2.moveTarget = null;
+    this.p2.actionLock = 0;
+    this.p2.animName = 'idle';
+    this.p2Bot.reset();
     this.carryingStone = false;
     this.path = [];
     this.moveTarget = null;
@@ -445,6 +612,8 @@ export class PlayerController {
     const pt = hits[0].point;
     const g = this.sceneWorld.worldToGrid(pt.x, pt.z);
     if (!this.world.inBounds(g.gx, g.gz)) return;
+
+    this.bot.goHomeRequested = false;
 
     const wp = this.sceneWorld.gridToWorld(g.gx, g.gz);
     this.hoveredTile = g;
@@ -604,7 +773,7 @@ export class PlayerController {
       this.sceneWorld.updatePlayer2Visual(false);
     }
 
-    if (this.options.botMode) {
+    if (this.options.botMode || this.bot.goHomeRequested) {
       this.bot.tickSleepStuck(dt);
     }
 
@@ -615,9 +784,11 @@ export class PlayerController {
       return;
     }
 
-    // Automated Bot Mode (stays ON until explicitly turned off)
+    // Automated Bot Mode (stays ON until explicitly turned off) or manual Go Home
     if (this.options.botMode && this.bot.actionCooldown <= 0) {
       this.bot.update();
+    } else if (this.bot.goHomeRequested && this.bot.actionCooldown <= 0) {
+      this.bot.updateGoHome();
     }
 
     const useArrowsForP1 = !this.options.coopMode || this.onlineMode;
@@ -639,6 +810,7 @@ export class PlayerController {
       this.path = [];
       this.moveTarget = null;
       this.bot.clearReturnPos();
+      this.bot.goHomeRequested = false;
       this.sceneWorld.setWalkMarker(0, 0, false);
     } else if (this.path.length > 0) {
       const nextNode = this.path[0];
@@ -881,6 +1053,24 @@ export class PlayerController {
   }
 
   _updatePlayer2(dt, pad2) {
+    this.p2Bot.tickCooldown(dt);
+    if (this.p2Bot.goHomeRequested || this.p2Options.botMode) {
+      this.p2Bot.tickSleepStuck(dt);
+    }
+
+    if (this.p2.actionLock > 0) {
+      this.p2.actionLock = Math.max(0, this.p2.actionLock - dt);
+      this.p2.animTime += dt;
+      this.sceneWorld.updatePlayer2Visual(true, this.p2.wx, this.p2.wz, this.p2.dir, this.p2.animName, this.p2.animTime);
+      return;
+    }
+
+    if (this.p2Options.botMode && this.p2Bot.actionCooldown <= 0) {
+      this.p2Bot.update();
+    } else if (this.p2Bot.goHomeRequested && this.p2Bot.actionCooldown <= 0) {
+      this.p2Bot.updateGoHome();
+    }
+
     let sx = 0;
     let sy = 0;
     if (this.keys.has('ArrowLeft')) sx -= 1;
@@ -894,15 +1084,87 @@ export class PlayerController {
 
     let mx = sx + sy;
     let mz = -sx + sy;
-    const len = Math.hypot(mx, mz);
+    let len = Math.hypot(mx, mz);
+
+    if (len > 0.01) {
+      this.p2.path = [];
+      this.p2.moveTarget = null;
+      this.p2Bot.clearReturnPos();
+      this.p2Bot.goHomeRequested = false;
+    } else if (this.p2.path.length > 0) {
+      const nextNode = this.p2.path[0];
+      const wp = this.sceneWorld.gridToWorld(nextNode.gx, nextNode.gz);
+      const dx = wp.x - this.p2.wx;
+      const dz = wp.z - this.p2.wz;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 0.16) {
+        this.p2.path.shift();
+        if (this.p2.path.length === 0 && this.p2.moveTarget?.interactOnArrive) {
+          const t = this.p2.moveTarget;
+          this.p2.moveTarget = null;
+          this.p2.hoveredTile = { gx: t.gx, gz: t.gz };
+          this.p2Bot.executeArrival(t);
+          this.sceneWorld.updatePlayer2Visual(true, this.p2.wx, this.p2.wz, this.p2.dir, this.p2.animName, this.p2.animTime);
+          return;
+        }
+      } else {
+        mx = dx;
+        mz = dz;
+        len = dist;
+        sx = dx - dz;
+        sy = dx + dz;
+      }
+    } else if (this.p2.moveTarget) {
+      const dx = this.p2.moveTarget.wx - this.p2.wx;
+      const dz = this.p2.moveTarget.wz - this.p2.wz;
+      const dist = Math.hypot(dx, dz);
+      const arriveDist = this.p2.moveTarget.requireCenter ? 0.28 : 1.55;
+      if (this.p2.moveTarget.interactOnArrive && dist <= arriveDist) {
+        const t = this.p2.moveTarget;
+        this.p2.moveTarget = null;
+        this.p2.hoveredTile = { gx: t.gx, gz: t.gz };
+        this.p2Bot.executeArrival(t);
+        this.sceneWorld.updatePlayer2Visual(true, this.p2.wx, this.p2.wz, this.p2.dir, this.p2.animName, this.p2.animTime);
+        return;
+      }
+      if (dist <= 0.14) {
+        this.p2.moveTarget = null;
+      } else {
+        mx = dx;
+        mz = dz;
+        len = dist;
+        sx = dx - dz;
+        sy = dx + dz;
+      }
+    }
+
     if (len > 0.01) {
       mx /= len;
       mz /= len;
       const spd = 3.5 * dt;
+      const prevX = this.p2.wx;
+      const prevZ = this.p2.wz;
       const nx = this.p2.wx + mx * spd;
       const nz = this.p2.wz + mz * spd;
       if (this._canStandAt(nx, this.p2.wz)) this.p2.wx = nx;
       if (this._canStandAt(this.p2.wx, nz)) this.p2.wz = nz;
+
+      if (this.p2.moveTarget || this.p2.path.length > 0) {
+        const moved = Math.hypot(this.p2.wx - prevX, this.p2.wz - prevZ);
+        if (moved < 0.002 && this.p2.moveTarget) {
+          this.p2.moveTarget.stuckTimer = (this.p2.moveTarget.stuckTimer || 0) + dt;
+          if (this.p2.moveTarget.stuckTimer > 0.35) {
+            if (!this.p2.moveTarget.isBotSleep && this.p2.moveTarget.gx !== undefined) {
+              this.p2Bot.skipTile(this.p2.moveTarget.gx, this.p2.moveTarget.gz, 10000);
+            }
+            this.p2.path = [];
+            this.p2.moveTarget = null;
+          }
+        } else if (this.p2.moveTarget) {
+          this.p2.moveTarget.stuckTimer = 0;
+        }
+      }
+
       if (Math.abs(sx) >= Math.abs(sy)) this.p2.dir = sx > 0 ? 3 : 1;
       else this.p2.dir = sy > 0 ? 0 : 2;
       this.p2.animName = 'walk';
@@ -911,6 +1173,7 @@ export class PlayerController {
     }
 
     this.p2.animTime += dt;
+    this._collectDropsFor(this.p2.wx, this.p2.wz, 0.85);
     this.sceneWorld.updatePlayer2Visual(true, this.p2.wx, this.p2.wz, this.p2.dir, this.p2.animName, this.p2.animTime);
   }
 
@@ -931,11 +1194,15 @@ export class PlayerController {
   }
 
   collectNearbyDrops(radius = 0.85) {
+    this._collectDropsFor(this.wx, this.wz, radius);
+  }
+
+  _collectDropsFor(wx, wz, radius = 0.85) {
     let changed = false;
     for (let i = this.world.droppedItems.length - 1; i >= 0; i--) {
       const drop = this.world.droppedItems[i];
       const wp = this.sceneWorld.gridToWorld(drop.gx, drop.gz);
-      const dist = Math.hypot(wp.x - this.wx, wp.z - this.wz);
+      const dist = Math.hypot(wp.x - wx, wp.z - wz);
       if (dist < radius) {
         const added = this.systems.addItem(drop.itemId, drop.qty);
         if (added > 0) {

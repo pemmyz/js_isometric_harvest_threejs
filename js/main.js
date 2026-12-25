@@ -13,6 +13,7 @@ import { WorldState } from './WorldState.js';
 
 const OPTIONS_KEY = 'forest_furrows_options_v1';
 const BOT_SETTINGS_KEY = 'forest_furrows_bot_settings_v1';
+const P2_BOT_SETTINGS_KEY = 'forest_furrows_p2_bot_settings_v1';
 
 const CACHED_ASSET_PATHS = [
   './',
@@ -52,12 +53,22 @@ function loadBotSettings() {
   }
 }
 
+function loadP2BotSettings() {
+  try {
+    const raw = localStorage.getItem(P2_BOT_SETTINGS_KEY);
+    return raw ? { ...DEFAULT_BOT_SETTINGS, ...JSON.parse(raw) } : { ...DEFAULT_BOT_SETTINGS };
+  } catch {
+    return { ...DEFAULT_BOT_SETTINGS };
+  }
+}
+
 function isDevModeActive(opts = gameOptions) {
   return Boolean(opts?.devFreeMoney && opts?.devNoTired && opts?.devUnlimitedSeeds);
 }
 
 let gameOptions = loadOptions();
 let botSettings = loadBotSettings();
+let p2BotSettings = loadP2BotSettings();
 
 const container = document.getElementById('game-container');
 
@@ -131,6 +142,17 @@ const net = new NetworkClient();
 systems.options = gameOptions;
 player.setOptions(gameOptions);
 player.setBotSettings(botSettings);
+player.setP2BotSettings(p2BotSettings);
+
+function syncLayoutClasses() {
+  const theme = gameOptions.uiTheme === 'minimal' ? 'minimal' : 'legacy';
+  document.body.classList.toggle('ui-minimal', theme === 'minimal');
+  document.body.classList.toggle('ui-legacy', theme !== 'minimal');
+  const localCoop = Boolean(gameOptions.coopMode && !net.connected);
+  document.body.classList.toggle('coop-active', localCoop);
+  document.getElementById('p2-hud-stack')?.classList.toggle('hidden', !localCoop);
+}
+syncLayoutClasses();
 
 function syncAudioUI() {
   const btn = document.getElementById('btn-audio');
@@ -155,8 +177,11 @@ ui.onOptionsChange = (newOpts) => {
   if (!wasDev && isDevModeActive(gameOptions)) {
     systems.upgradeAllToolsToMax();
   }
+  syncLayoutClasses();
   syncBotMenuUI();
+  syncP2BotMenuUI();
   ui.refreshAll();
+  ui.refreshP2HUD(player.p2);
 };
 
 ui.onDevModeToggle = (enable) => {
@@ -192,8 +217,11 @@ ui.onDevModeToggle = (enable) => {
     player.setBotSettings(botSettings);
     systems.upgradeAllToolsToMax();
     sceneWorld.applyOptions(gameOptions);
+    syncLayoutClasses();
     syncBotMenuUI();
+    syncP2BotMenuUI();
     ui.refreshAll();
+    ui.refreshP2HUD(player.p2);
     ui.toast('DEV Mode enabled! All tools maxed, dev options & 6×6 Bot Mode active.', 'good');
   } else {
     gameOptions = {
@@ -207,8 +235,11 @@ ui.onDevModeToggle = (enable) => {
     ui.options = { ...gameOptions };
     player.setOptions(gameOptions);
     sceneWorld.applyOptions(gameOptions);
+    syncLayoutClasses();
     syncBotMenuUI();
+    syncP2BotMenuUI();
     ui.refreshAll();
+    ui.refreshP2HUD(player.p2);
     ui.toast('DEV Mode disabled.');
   }
 };
@@ -216,12 +247,14 @@ ui.onDevModeToggle = (enable) => {
 function clearStoredSettings() {
   localStorage.removeItem(OPTIONS_KEY);
   localStorage.removeItem(BOT_SETTINGS_KEY);
+  localStorage.removeItem(P2_BOT_SETTINGS_KEY);
   net.setUsername('');
 }
 
 function resetAllSettingsToDefault(removeStorage = false) {
   gameOptions = { ...DEFAULT_OPTIONS };
   botSettings = { ...DEFAULT_BOT_SETTINGS };
+  p2BotSettings = { ...DEFAULT_BOT_SETTINGS };
   ui.options = { ...gameOptions };
 
   if (removeStorage) {
@@ -229,6 +262,7 @@ function resetAllSettingsToDefault(removeStorage = false) {
   } else {
     localStorage.setItem(OPTIONS_KEY, JSON.stringify(gameOptions));
     localStorage.setItem(BOT_SETTINGS_KEY, JSON.stringify(botSettings));
+    localStorage.setItem(P2_BOT_SETTINGS_KEY, JSON.stringify(p2BotSettings));
     net.setUsername('');
   }
 
@@ -238,10 +272,15 @@ function resetAllSettingsToDefault(removeStorage = false) {
   sceneWorld.applyOptions(gameOptions);
   player.setOptions(gameOptions);
   player.setBotSettings(botSettings);
+  player.setP2BotSettings(p2BotSettings);
+  player.setP2BotEnabled(false);
   ui.setCoopName(net.getUsername());
+  syncLayoutClasses();
   syncBotMenuUI();
+  syncP2BotMenuUI();
   ui.renderOptions();
   ui.refreshHUD();
+  ui.refreshP2HUD(player.p2);
 }
 
 async function clearLocallyCachedFiles() {
@@ -496,6 +535,7 @@ ui.onCoopDisconnect = () => {
   ui.setCoopConnectedState(false);
   ui.hideCoopInviteQR();
   ui.setCoopStatus('Disconnected from room.');
+  syncLayoutClasses();
   ui.toast('Disconnected from online co-op session.');
 };
 
@@ -533,6 +573,7 @@ net.on('room_created', (msg) => {
 
   const shareUrl = `${window.location.origin}${window.location.pathname}?join=${encodeURIComponent(msg.room)}`;
   ui.showCoopInviteQR(msg.room, shareUrl);
+  syncLayoutClasses();
   ui.toast(`Co-op Room ${msg.room} created!`, 'good');
 });
 
@@ -545,6 +586,7 @@ net.on('room_joined', (msg) => {
   if (!net.isHost) {
     net.requestWorldSnapshot();
   }
+  syncLayoutClasses();
   ui.toast(`Joined co-op session with ${net.opponentName}!`, 'good');
 });
 
@@ -671,13 +713,14 @@ net.on('error', (msg) => {
   ui.toast(msg.message || 'Multiplayer error.', 'warn');
 });
 
-// 4. Collapsible Top-Left Bot Menu
+// 4. Collapsible Top-Left Bot Menu (Player 1)
 const botMenuEl = document.getElementById('bot-menu');
 const botTabBtn = document.getElementById('btn-bot-tab');
 const botPanel = document.getElementById('bot-panel');
 const botTabArrow = document.getElementById('bot-tab-arrow');
 const botStatusPill = document.getElementById('bot-status-pill');
 const botToggleBtn = document.getElementById('btn-bot-toggle');
+const botHomeBtn = document.getElementById('btn-bot-home');
 const botRecenterBtn = document.getElementById('btn-bot-recenter');
 const botGridSelect = document.getElementById('bot-grid-size');
 const botPlantGridSelect = document.getElementById('bot-plant-grid-size');
@@ -733,6 +776,12 @@ botToggleBtn.addEventListener('click', () => {
   setBotModeEnabled(!gameOptions.botMode);
 });
 
+botHomeBtn?.addEventListener('click', () => {
+  audio.unlock();
+  player.goHomeP1();
+  syncBotMenuUI();
+});
+
 botRecenterBtn.addEventListener('click', () => {
   audio.unlock();
   player.recenterBotOrigin(true);
@@ -768,6 +817,110 @@ botPlantCropSelect?.addEventListener('change', (e) => {
 
 syncBotMenuUI();
 
+// 4b. Collapsible Top-Right Bot Menu (Player 2 — Splitscreen Co-op)
+const p2BotMenuEl = document.getElementById('p2-bot-menu');
+const p2BotTabBtn = document.getElementById('btn-p2-bot-tab');
+const p2BotPanel = document.getElementById('p2-bot-panel');
+const p2BotTabArrow = document.getElementById('p2-bot-tab-arrow');
+const p2BotStatusPill = document.getElementById('p2-bot-status-pill');
+const p2BotToggleBtn = document.getElementById('btn-p2-bot-toggle');
+const p2BotHomeBtn = document.getElementById('btn-p2-bot-home');
+const p2BotRecenterBtn = document.getElementById('btn-p2-bot-recenter');
+const p2BotGridSelect = document.getElementById('p2-bot-grid-size');
+const p2BotPlantGridSelect = document.getElementById('p2-bot-plant-grid-size');
+const p2BotWaterGridSelect = document.getElementById('p2-bot-water-grid-size');
+const p2BotPlantCropSelect = document.getElementById('p2-bot-plant-crop');
+const p2BotStatusText = document.getElementById('p2-bot-status-text');
+const p2BotSettingChecks = document.querySelectorAll('[data-p2-bot-setting]');
+
+if (p2BotMenuEl) {
+  ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend'].forEach((evt) => {
+    p2BotMenuEl.addEventListener(evt, (e) => e.stopPropagation());
+  });
+}
+
+function syncP2BotMenuUI() {
+  if (!p2BotMenuEl) return;
+  const active = Boolean(player.p2Options?.botMode);
+  p2BotStatusPill.textContent = active ? 'ON' : 'OFF';
+  p2BotStatusPill.classList.toggle('on', active);
+  p2BotToggleBtn.textContent = active ? '⏹ Stop Bot' : '▶ Start Bot';
+  p2BotToggleBtn.classList.toggle('danger', active);
+  p2BotToggleBtn.classList.toggle('primary', !active);
+  p2BotStatusText.textContent = `Status: ${player.p2BotStatus}`;
+  p2BotGridSelect.value = String(p2BotSettings.gridSize);
+  p2BotPlantGridSelect.value = String(p2BotSettings.plantGridSize ?? 3);
+  p2BotWaterGridSelect.value = String(p2BotSettings.waterGridSize ?? 3);
+  if (p2BotPlantCropSelect) p2BotPlantCropSelect.value = p2BotSettings.plantCrop || 'auto';
+  p2BotSettingChecks.forEach((cb) => {
+    cb.checked = !!p2BotSettings[cb.dataset.p2BotSetting];
+  });
+}
+
+function saveP2BotSettings() {
+  localStorage.setItem(P2_BOT_SETTINGS_KEY, JSON.stringify(p2BotSettings));
+  player.setP2BotSettings(p2BotSettings);
+  syncP2BotMenuUI();
+}
+
+function setP2BotModeEnabled(enabled) {
+  player.setP2BotEnabled(enabled);
+  syncP2BotMenuUI();
+}
+
+p2BotTabBtn?.addEventListener('click', () => {
+  const opening = p2BotPanel.classList.contains('hidden');
+  p2BotPanel.classList.toggle('hidden', !opening);
+  p2BotTabBtn.setAttribute('aria-expanded', String(opening));
+  p2BotTabArrow.textContent = opening ? '▴' : '▾';
+});
+
+p2BotToggleBtn?.addEventListener('click', () => {
+  audio.unlock();
+  setP2BotModeEnabled(!player.p2Options?.botMode);
+});
+
+p2BotHomeBtn?.addEventListener('click', () => {
+  audio.unlock();
+  player.goHomeP2();
+  syncP2BotMenuUI();
+});
+
+p2BotRecenterBtn?.addEventListener('click', () => {
+  audio.unlock();
+  player.recenterP2BotOrigin(true);
+  syncP2BotMenuUI();
+});
+
+p2BotSettingChecks.forEach((cb) => {
+  cb.addEventListener('change', (e) => {
+    p2BotSettings[cb.dataset.p2BotSetting] = e.target.checked;
+    saveP2BotSettings();
+  });
+});
+
+p2BotGridSelect?.addEventListener('change', (e) => {
+  p2BotSettings.gridSize = parseInt(e.target.value, 10) || 0;
+  saveP2BotSettings();
+});
+
+p2BotPlantGridSelect?.addEventListener('change', (e) => {
+  p2BotSettings.plantGridSize = parseInt(e.target.value, 10) || 3;
+  saveP2BotSettings();
+});
+
+p2BotWaterGridSelect?.addEventListener('change', (e) => {
+  p2BotSettings.waterGridSize = parseInt(e.target.value, 10) || 3;
+  saveP2BotSettings();
+});
+
+p2BotPlantCropSelect?.addEventListener('change', (e) => {
+  p2BotSettings.plantCrop = e.target.value || 'auto';
+  saveP2BotSettings();
+});
+
+syncP2BotMenuUI();
+
 let gameStarted = false;
 const camTarget = new THREE.Vector3(player.wx, 0, player.wz);
 const camTarget2 = new THREE.Vector3(player.p2.wx, 0, player.p2.wz);
@@ -775,9 +928,12 @@ const camTarget2 = new THREE.Vector3(player.p2.wx, 0, player.p2.wz);
 // 5. Sleep, Season Transition & Save Hooks
 function handleSleep(fainted = false) {
   const res = systems.sleepAndAdvanceDay(fainted);
+  player.p2.energy = fainted ? Math.floor(player.p2.maxEnergy * 0.65) : player.p2.maxEnergy;
+  player.p2.hp = fainted ? Math.floor(player.p2.maxHp * 0.8) : player.p2.maxHp;
   sceneWorld.rebuildAllObjects(res.season.id, player.wx, player.wz);
   audio.play('sleep');
   ui.refreshAll();
+  ui.refreshP2HUD(player.p2);
 
   if (net.connected && net.isHost) {
     net.sendSleepAdvance({
@@ -823,6 +979,7 @@ ui.onManualSave = () => {
 ui.onSelectNewSlot = (slotIdx, mapScale = ui.selectedMapScale || 1) => {
   audio.unlock();
   setBotModeEnabled(false);
+  setP2BotModeEnabled(false);
   const scale = Number(mapScale || ui.selectedMapScale) || 1;
   const size = BASE_WORLD_SIZE * scale;
   worldState.activeSlot = slotIdx;
@@ -836,8 +993,11 @@ ui.onSelectNewSlot = (slotIdx, mapScale = ui.selectedMapScale || 1) => {
   camTarget.set(player.wx, 0, player.wz);
   camTarget2.set(player.p2.wx, 0, player.p2.wz);
   gameStarted = true;
+  syncLayoutClasses();
   ui.showHUD();
+  ui.refreshP2HUD(player.p2);
   syncBotMenuUI();
+  syncP2BotMenuUI();
   const savedOk = worldState.saveToStorage(systems.exportState(), slotIdx);
   if (!savedOk) {
     ui.toast(`Started ${scale}x (${size}×${size}), but storage is full — clear another slot to save.`, 'warn');
@@ -859,8 +1019,11 @@ ui.onSelectLoadSlot = (slotIdx) => {
     camTarget.set(player.wx, 0, player.wz);
     camTarget2.set(player.p2.wx, 0, player.p2.wz);
     gameStarted = true;
+    syncLayoutClasses();
     ui.showHUD();
+    ui.refreshP2HUD(player.p2);
     syncBotMenuUI();
+    syncP2BotMenuUI();
     ui.toast(`Slot ${slotIdx + 1}: Loaded ${systems.getCurrentSeason().name} Day ${systems.day}.`, 'good');
   } else {
     ui.toast('Save data was unreadable. Starting a new homestead.', 'warn');
@@ -1094,7 +1257,9 @@ function stepSimulation(dt, elapsed, updateWorldVisuals = false) {
   if (hudTick >= 0.25) {
     hudTick = 0;
     ui.refreshHUD();
+    ui.refreshP2HUD(player.p2);
     syncBotMenuUI();
+    syncP2BotMenuUI();
   }
 }
 

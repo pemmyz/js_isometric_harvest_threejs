@@ -18,6 +18,7 @@ export class PlayerBot {
     this.center = null; // Exact starting tile; bot clears an expanding circle around it
     this.returnPos = null; // Saved spot to return to after refilling water at the pond
     this.sleepPhase = 'none'; // 'none' | 'to_bed' | 'to_exit'
+    this.goHomeRequested = false;
     this.sleepStuckTimer = 0;
     this.sleepClearingActive = false;
     this.lastSleepCheckPos = null;
@@ -54,6 +55,7 @@ export class PlayerBot {
       this.center = null;
       this.returnPos = null;
       this.sleepPhase = 'none';
+      this.goHomeRequested = false;
       this._resetSleepStuck();
       this.skipTiles.clear();
       this.player.path = [];
@@ -91,9 +93,38 @@ export class PlayerBot {
   reset() {
     this.returnPos = null;
     this.sleepPhase = 'none';
+    this.goHomeRequested = false;
     this._resetSleepStuck();
     this.skipTiles.clear();
     if (this.player.options.botMode) this.center = null;
+  }
+
+  goHome() {
+    if (this.player.inInterior) {
+      this.goHomeRequested = false;
+      this.status = 'Already at cabin';
+      this.ui.toast('Already inside the Cozy Cabin.');
+      return false;
+    }
+    this.goHomeRequested = true;
+    this.returnPos = null;
+    this.player.path = [];
+    this.player.moveTarget = null;
+    this.sceneWorld.setWalkMarker(0, 0, false);
+    this.status = 'Going home to cabin';
+    const pg = this.player.getGridPos();
+    this._tryNightSleep(pg);
+    return true;
+  }
+
+  updateGoHome() {
+    const p = this.player;
+    if (!this.goHomeRequested || p.inInterior || p.path.length > 0 || p.moveTarget) return;
+    const pg = p.getGridPos();
+    if (!this._tryNightSleep(pg)) {
+      this.status = 'Cannot reach cabin';
+      this.actionCooldown = 0.5;
+    }
   }
 
   clearReturnPos() {
@@ -188,12 +219,32 @@ export class PlayerBot {
   }
 
   _enterHouseToSleep() {
+    const manualGoHome = this.goHomeRequested;
+    this.goHomeRequested = false;
     this.returnPos = null;
     this.player.path = [];
     this.player.moveTarget = null;
     this.sceneWorld.setWalkMarker(0, 0, false);
-    this.sleepPhase = 'to_bed';
-    this.status = 'Entering cabin to sleep';
+
+    if (this.player.isP2) {
+      this._resetSleepStuck();
+      this.status = 'At cabin';
+      this.ui.toast('P2 arrived at Cozy Cabin.');
+      this.actionCooldown = 0.25;
+      return;
+    }
+
+    const shouldAutoSleep =
+      Boolean(this.player.options.botMode) &&
+      this.settings.autoSleep &&
+      this.systems.minutesOfDay >= 19.5 * 60;
+
+    this.sleepPhase = shouldAutoSleep ? 'to_bed' : 'none';
+    this.status = shouldAutoSleep
+      ? 'Entering cabin to sleep'
+      : manualGoHome
+        ? 'Arrived home'
+        : 'Entering cabin';
     this.player.enterInterior();
     this.actionCooldown = 0.25;
   }
@@ -273,7 +324,8 @@ export class PlayerBot {
   }
 
   _tryNightSleep(pg) {
-    if (!this.settings.autoSleep || this.systems.minutesOfDay < 19.5 * 60) {
+    const nightSleep = this.settings.autoSleep && this.systems.minutesOfDay >= 19.5 * 60;
+    if (!this.goHomeRequested && !nightSleep) {
       return false;
     }
 
@@ -290,7 +342,9 @@ export class PlayerBot {
 
     if (path && path.length > 0) {
       const targetWorld = this.sceneWorld.gridToWorld(cabinGx, cabinGz);
-      this.status = 'Going home to sleep';
+      this.status = this.goHomeRequested && !nightSleep
+        ? 'Going home to cabin'
+        : 'Going home to sleep';
       this.player.path = path;
       this.player.moveTarget = {
         wx: targetWorld.x,
@@ -320,9 +374,9 @@ export class PlayerBot {
   }
 
   _isReturningHome(pg) {
+    const nightSleep = Boolean(this.settings.autoSleep) && this.systems.minutesOfDay >= 19.5 * 60;
     return (
-      Boolean(this.settings.autoSleep) &&
-      this.systems.minutesOfDay >= 19.5 * 60 &&
+      (this.goHomeRequested || nightSleep) &&
       !this.player.inInterior &&
       !this.world.isNearCabin(pg.gx, pg.gz)
     );

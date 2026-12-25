@@ -27,9 +27,10 @@
 
   <!-- Retro 16-bit HUD -->
   <div id="hud" class="hidden">
-    <!-- Top Left: Health, Energy, Money, XP/Level + Toggleable Bot Menu -->
+    <!-- Top Left: Player 1 Health, Energy, Money, XP/Level + Toggleable Bot Menu -->
     <div class="hud-top-left-stack">
       <div class="hud-panel hud-top-left">
+        <span id="p1-tag" class="player-tag">P1</span>
         <div class="stat-row">
           <span class="stat-label">HP</span>
           <div class="bar-track"><div id="hp-bar" class="bar-fill hp"></div></div>
@@ -59,6 +60,7 @@
         <div id="bot-panel" class="bot-panel hidden">
           <div class="bot-master-row">
             <button id="btn-bot-toggle" class="retro-btn small primary" type="button">▶ Start Bot</button>
+            <button id="btn-bot-home" class="retro-btn small" type="button" title="Walk back to Cozy Cabin">🏠 Home</button>
             <button id="btn-bot-recenter" class="retro-btn small" type="button" title="Center work area on player">📍 Here</button>
           </div>
 
@@ -150,8 +152,100 @@
       </div>
     </div>
 
-    <!-- Top Right: Season, Day, Clock, Audio, Co-op, Options & Save Buttons -->
-    <div class="hud-panel hud-top-right">
+    <!-- Top Right (Splitscreen Co-op): Player 2 Minimal Stats + Separate Bot Menu -->
+    <div id="p2-hud-stack" class="hud-top-right-stack hidden">
+      <div class="hud-panel hud-p2-panel">
+        <span class="player-tag p2">P2</span>
+        <div class="stat-row">
+          <span class="stat-label">HP</span>
+          <div class="bar-track"><div id="p2-hp-bar" class="bar-fill hp"></div></div>
+          <span id="p2-hp-text" class="stat-value">100/100</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">EN</span>
+          <div class="bar-track"><div id="p2-energy-bar" class="bar-fill energy"></div></div>
+          <span id="p2-energy-text" class="stat-value">100/100</span>
+        </div>
+        <div class="meta-row">
+          <span class="xp-badge">⭐ Lv.<strong id="p2-level-text">1</strong></span>
+        </div>
+      </div>
+
+      <!-- Collapsible P2 Bot Menu -->
+      <div id="p2-bot-menu" class="bot-menu p2-bot-menu">
+        <button id="btn-p2-bot-tab" class="bot-tab-btn" type="button" aria-expanded="false" aria-controls="p2-bot-panel">
+          <span>🤖 P2 Bot</span>
+          <span id="p2-bot-status-pill" class="bot-status-pill off">OFF</span>
+          <span id="p2-bot-tab-arrow" class="bot-tab-arrow">▾</span>
+        </button>
+
+        <div id="p2-bot-panel" class="bot-panel hidden">
+          <div class="bot-master-row">
+            <button id="btn-p2-bot-toggle" class="retro-btn small primary" type="button">▶ Start Bot</button>
+            <button id="btn-p2-bot-home" class="retro-btn small" type="button" title="Walk P2 back to Cozy Cabin">🏠 Home</button>
+            <button id="btn-p2-bot-recenter" class="retro-btn small" type="button" title="Center work area on P2">📍 Here</button>
+          </div>
+
+          <div class="bot-settings-list">
+            <label class="bot-setting-row"><span>🪓 Chop Trees &amp; Stumps</span><input type="checkbox" data-p2-bot-setting="chopTrees" checked /></label>
+            <label class="bot-setting-row"><span>⛏️ Mine Rocks</span><input type="checkbox" data-p2-bot-setting="mineRocks" checked /></label>
+            <label class="bot-setting-row"><span>🌿 Clear Grass &amp; Bushes</span><input type="checkbox" data-p2-bot-setting="clearProps" checked /></label>
+            <label class="bot-setting-row"><span>🌾 Till Soil to Farmland</span><input type="checkbox" data-p2-bot-setting="tillSoil" checked /></label>
+            <label class="bot-setting-row"><span>🧺 Auto Harvest Ripe Crops</span><input type="checkbox" data-p2-bot-setting="autoHarvest" checked /></label>
+            <label class="bot-setting-row"><span>🌱 Auto Plant Seeds</span><input type="checkbox" data-p2-bot-setting="autoPlant" checked /></label>
+            <label class="bot-setting-row">
+              <span>🌾 Crop to Plant</span>
+              <select id="p2-bot-plant-crop" class="bot-select">
+                <option value="auto" selected>Auto (In-Season)</option>
+                <option value="turnip">Turnip</option>
+                <option value="carrot">Carrot</option>
+                <option value="potato">Potato</option>
+                <option value="strawberry">Strawberry</option>
+                <option value="tomato">Tomato</option>
+                <option value="corn">Corn</option>
+                <option value="cabbage">Cabbage</option>
+                <option value="pumpkin">Pumpkin</option>
+              </select>
+            </label>
+            <label class="bot-setting-row"><span>💧 Auto Water (Refills at Pond)</span><input type="checkbox" data-p2-bot-setting="autoWater" checked /></label>
+            <label class="bot-setting-row"><span>🧲 Auto Collect Drops</span><input type="checkbox" data-p2-bot-setting="autoCollect" checked /></label>
+            <label class="bot-setting-row"><span>😴 Auto Return at Night</span><input type="checkbox" data-p2-bot-setting="autoSleep" checked /></label>
+            <label class="bot-setting-row"><span>♾️ Keep Expanding Until OFF</span><input type="checkbox" data-p2-bot-setting="continuousMode" checked /></label>
+            <label class="bot-setting-row">
+              <span>📐 Area Size</span>
+              <select id="p2-bot-grid-size" class="bot-select">
+                <option value="4">4×4</option>
+                <option value="6" selected>6×6</option>
+                <option value="8">8×8</option>
+                <option value="12">12×12</option>
+                <option value="0">Full Map</option>
+              </select>
+            </label>
+            <label class="bot-setting-row">
+              <span>🌱 Bot Plant Grid</span>
+              <select id="p2-bot-plant-grid-size" class="bot-select">
+                <option value="1">1×1</option>
+                <option value="3" selected>3×3</option>
+                <option value="6">6×6</option>
+              </select>
+            </label>
+            <label class="bot-setting-row">
+              <span>💧 Bot Water Grid</span>
+              <select id="p2-bot-water-grid-size" class="bot-select">
+                <option value="1">1×1</option>
+                <option value="3" selected>3×3</option>
+                <option value="6">6×6</option>
+              </select>
+            </label>
+          </div>
+
+          <div id="p2-bot-status-text" class="bot-status-line">Status: Off</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top Right (Top Center in Co-op): Season, Day, Clock, Audio, Co-op, Options & Save Buttons -->
+    <div id="hud-system-panel" class="hud-panel hud-top-right">
       <div class="calendar-row">
         <div class="calendar-badges">
           <span id="season-badge" class="season-badge spring">🌸 Spring</span>
@@ -286,7 +380,7 @@
 
   <!-- Online Co-op Lobby & QR Modal (PeerJS P2P) -->
   <div id="coop-modal" class="modal hidden" role="dialog" aria-label="Online Co-op Lobby">
-    <div class="modal-window">
+    <div class="modal-window coop-modal-window">
       <div class="modal-header">
         <h2>🌐 Online Co-op Lobby (PeerJS)</h2>
         <button class="close-btn" data-close="coop-modal">✕</button>

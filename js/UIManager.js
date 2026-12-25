@@ -571,8 +571,9 @@ export class UIManager {
       row.className = 'option-row';
       if (meta.type === 'select') {
         const currentVal = this.options[meta.key];
+        const isNumeric = typeof meta.choices[0]?.value === 'number';
         const optsHtml = meta.choices
-          .map((c) => `<option value="${c.value}" ${Number(currentVal) === Number(c.value) ? 'selected' : ''}>${c.label}</option>`)
+          .map((c) => `<option value="${c.value}" ${String(currentVal) === String(c.value) ? 'selected' : ''}>${c.label}</option>`)
           .join('');
         row.innerHTML = `
           <div class="option-info">
@@ -582,7 +583,7 @@ export class UIManager {
           <select class="bot-select">${optsHtml}</select>
         `;
         row.querySelector('select').addEventListener('change', (e) => {
-          this.options[meta.key] = Number(e.target.value);
+          this.options[meta.key] = isNumeric ? Number(e.target.value) : e.target.value;
           if (this.onOptionsChange) this.onOptionsChange(this.options);
         });
       } else {
@@ -698,6 +699,20 @@ export class UIManager {
     } else {
       waterWrap.classList.add('hidden');
     }
+  }
+
+  refreshP2HUD(p2) {
+    if (!p2) return;
+    const hpBar = document.getElementById('p2-hp-bar');
+    const hpText = document.getElementById('p2-hp-text');
+    const enBar = document.getElementById('p2-energy-bar');
+    const enText = document.getElementById('p2-energy-text');
+    const lvText = document.getElementById('p2-level-text');
+    if (hpBar) hpBar.style.width = `${(p2.hp / p2.maxHp) * 100}%`;
+    if (hpText) hpText.textContent = `${Math.ceil(p2.hp)}/${p2.maxHp}`;
+    if (enBar) enBar.style.width = `${(p2.energy / p2.maxEnergy) * 100}%`;
+    if (enText) enText.textContent = `${Math.ceil(p2.energy)}/${p2.maxEnergy}`;
+    if (lvText) lvText.textContent = p2.level;
   }
 
   refreshQuickbar() {

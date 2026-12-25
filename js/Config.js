@@ -390,6 +390,7 @@ export const DEFAULT_OPTIONS = {
   devUnlimitedSeeds: false,
   botMode: false,
   coopMode: false,
+  uiTheme: 'legacy',
 };
 
 export const DEFAULT_BOT_SETTINGS = {
@@ -424,4 +425,14 @@ export const OPTION_META = [
   { key: 'devUnlimitedSeeds', label: 'Dev Mode: Unlimited Seeds', desc: 'Planting never consumes seeds from your backpack (and bot can auto-plant freely).' },
   { key: 'botMode', label: 'Bot Mode (Auto Farm)', desc: 'Runs continuously until turned off. Configure tasks in the top-left Bot menu.' },
   { key: 'coopMode', label: 'Co-op Splitscreen (P2: Arrows/Enter or Pad 2)', desc: 'Single screen when players are close; splits automatically when apart.' },
+  {
+    key: 'uiTheme',
+    type: 'select',
+    label: 'UI Theme & Layout',
+    desc: 'Legacy keeps classic full panels; Minimal is compact, semi-transparent, and split-screen co-op friendly.',
+    choices: [
+      { value: 'legacy', label: 'Legacy (Classic)' },
+      { value: 'minimal', label: 'Minimal (Compact Co-op)' },
+    ],
+  },
 ];

@@ -64,9 +64,10 @@ body {
 .hud-panel {
   position: fixed;
   pointer-events: auto;
-  background: var(--parchment);
-  border: 3px solid var(--wood-dark);
-  box-shadow: inset 0 0 0 3px var(--wood-light), var(--shadow-pixel);
+  background: rgba(244, 230, 200, 0.78);
+  backdrop-filter: blur(2px);
+  border: 3px solid rgba(44, 27, 18, 0.88);
+  box-shadow: inset 0 0 0 3px rgba(120, 75, 42, 0.72), var(--shadow-pixel);
   padding: 10px 12px;
   border-radius: 4px;
 }
@@ -111,7 +112,7 @@ body {
 .bar-track {
   flex: 1;
   height: 14px;
-  background: var(--wood-dark);
+  background: rgba(44, 27, 18, 0.88);
   border: 2px solid var(--wood-mid);
   padding: 1px;
 }
@@ -159,22 +160,22 @@ body {
 .xp-badge,
 .carry-badge,
 .coop-hud-badge {
-  background: var(--parchment-dark);
-  border: 2px solid var(--wood-light);
+  background: rgba(220, 195, 149, 0.82);
+  border: 2px solid rgba(120, 75, 42, 0.82);
   padding: 2px 7px;
   border-radius: 3px;
   font-weight: 700;
 }
 
 .carry-badge {
-  background: #d7e3cb;
+  background: rgba(215, 227, 203, 0.85);
   border-color: var(--accent-green-dark);
   color: #1f4b1f;
   font-size: 12px;
 }
 
 .coop-hud-badge {
-  background: #d8ecfa;
+  background: rgba(216, 236, 250, 0.85);
   border-color: #2f6c9e;
   color: #154266;
   font-size: 12px;
@@ -214,7 +215,7 @@ body {
   padding: 2px 6px;
   border-radius: 3px;
   border: 2px solid var(--wood-light);
-  background: var(--parchment-dark);
+  background: rgba(220, 195, 149, 0.82);
   color: var(--ink);
   font-size: 11px;
   font-weight: 700;
@@ -242,7 +243,7 @@ body {
 .weather-tag {
   font-size: 11px;
   padding: 2px 6px;
-  background: var(--parchment-dark);
+  background: rgba(220, 195, 149, 0.82);
   border: 1px solid var(--wood-light);
   border-radius: 3px;
 }
@@ -262,7 +263,8 @@ body {
   bottom: 118px;
   left: 50%;
   transform: translateX(-50%);
-  background: rgba(34, 21, 13, 0.9);
+  background: rgba(34, 21, 13, 0.78);
+  backdrop-filter: blur(2px);
   color: #fdf4df;
   border: 2px solid var(--accent-gold);
   padding: 6px 14px;
@@ -290,9 +292,10 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  background: var(--parchment);
-  border: 2px solid var(--wood-dark);
-  box-shadow: inset 0 0 0 2px var(--wood-light);
+  background: rgba(244, 230, 200, 0.78);
+  backdrop-filter: blur(2px);
+  border: 2px solid rgba(44, 27, 18, 0.88);
+  box-shadow: inset 0 0 0 2px rgba(120, 75, 42, 0.72);
   padding: 4px 10px;
   border-radius: 4px;
   font-size: 12px;
@@ -303,9 +306,10 @@ body {
   pointer-events: auto;
   display: flex;
   gap: 6px;
-  background: var(--wood-mid);
-  border: 3px solid var(--wood-dark);
-  box-shadow: inset 0 0 0 2px var(--wood-light), var(--shadow-pixel);
+  background: rgba(74, 46, 29, 0.74);
+  backdrop-filter: blur(2px);
+  border: 3px solid rgba(44, 27, 18, 0.88);
+  box-shadow: inset 0 0 0 2px rgba(120, 75, 42, 0.72), var(--shadow-pixel);
   padding: 6px;
   border-radius: 5px;
 }
@@ -314,8 +318,8 @@ body {
   position: relative;
   width: 54px;
   height: 54px;
-  background: var(--parchment-dark);
-  border: 2px solid var(--wood-dark);
+  background: rgba(220, 195, 149, 0.78);
+  border: 2px solid rgba(44, 27, 18, 0.88);
   border-radius: 3px;
   display: flex;
   align-items: center;
@@ -326,11 +330,11 @@ body {
 
 .quick-slot:hover {
   transform: translateY(-2px);
-  background: var(--parchment);
+  background: rgba(244, 230, 200, 0.92);
 }
 
 .quick-slot.selected {
-  background: #fff6da;
+  background: rgba(255, 246, 218, 0.92);
   border-color: var(--accent-gold);
   box-shadow: 0 0 0 2px var(--accent-gold);
   transform: translateY(-3px);
@@ -374,7 +378,7 @@ body {
 }
 
 .controls-hint {
-  background: rgba(24, 15, 10, 0.78);
+  background: rgba(24, 15, 10, 0.66);
   color: #eadbc0;
   padding: 4px 10px;
   border-radius: 3px;
@@ -390,7 +394,7 @@ body {
   font-weight: 700;
   font-size: 13px;
   padding: 7px 12px;
-  background: var(--parchment-dark);
+  background: rgba(220, 195, 149, 0.86);
   color: var(--ink);
   border: 2px solid var(--wood-dark);
   box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.2), 0 2px 0 var(--wood-dark);
@@ -399,7 +403,7 @@ body {
 }
 
 .retro-btn:hover:not(:disabled) {
-  background: var(--parchment);
+  background: rgba(244, 230, 200, 0.94);
   transform: translateY(-1px);
 }
 
@@ -454,7 +458,7 @@ body {
   font-size: 13px;
   font-weight: 700;
   color: var(--ink);
-  background: #fff8e8;
+  background: rgba(255, 248, 232, 0.9);
   border: 2px solid var(--wood-light);
   border-radius: 3px;
   padding: 5px 8px;
@@ -475,7 +479,7 @@ body {
 .modal {
   position: fixed;
   inset: 0;
-  background: rgba(14, 18, 12, 0.65);
+  background: rgba(14, 18, 12, 0.55);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -490,9 +494,10 @@ body {
   width: 760px;
   max-width: 94vw;
   max-height: 86vh;
-  background: var(--parchment);
-  border: 4px solid var(--wood-dark);
-  box-shadow: inset 0 0 0 4px var(--wood-light), 0 10px 30px rgba(0, 0, 0, 0.6);
+  background: rgba(244, 230, 200, 0.9);
+  backdrop-filter: blur(3px);
+  border: 4px solid rgba(44, 27, 18, 0.92);
+  box-shadow: inset 0 0 0 4px rgba(120, 75, 42, 0.8), 0 10px 30px rgba(0, 0, 0, 0.6);
   border-radius: 6px;
   display: flex;
   flex-direction: column;
@@ -513,7 +518,7 @@ body {
   justify-content: space-between;
   gap: 12px;
   padding: 12px 16px;
-  background: var(--wood-mid);
+  background: rgba(74, 46, 29, 0.92);
   color: #fdf2d6;
   border-bottom: 3px solid var(--wood-dark);
 }
@@ -570,7 +575,7 @@ body {
 .item-slot {
   position: relative;
   height: 62px;
-  background: var(--parchment-dark);
+  background: rgba(220, 195, 149, 0.82);
   border: 2px solid var(--wood-light);
   border-radius: 4px;
   display: flex;
@@ -595,7 +600,7 @@ body {
 }
 
 .inspector-panel {
-  background: var(--parchment-dark);
+  background: rgba(220, 195, 149, 0.82);
   border: 2px solid var(--wood-light);
   border-radius: 4px;
   padding: 12px;
@@ -691,7 +696,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  background: var(--parchment-dark);
+  background: rgba(220, 195, 149, 0.85);
   border: 2px solid var(--wood-light);
   border-radius: 4px;
   padding: 8px 12px;
@@ -752,7 +757,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  background: var(--parchment-dark);
+  background: rgba(220, 195, 149, 0.85);
   border: 2px solid var(--wood-light);
   border-radius: 4px;
   padding: 9px 12px;
@@ -784,7 +789,7 @@ body {
 .options-danger-zone {
   margin-top: 14px;
   padding: 10px 12px;
-  background: var(--parchment-dark);
+  background: rgba(220, 195, 149, 0.85);
   border: 2px solid var(--accent-red);
   border-radius: 4px;
 }
@@ -855,7 +860,7 @@ body {
   height: 58px;
   border-radius: 50%;
   border: 3px solid var(--wood-dark);
-  background: var(--parchment);
+  background: rgba(244, 230, 200, 0.8);
   box-shadow: inset 0 0 0 2px var(--wood-light), var(--shadow-pixel);
   color: var(--ink);
   font-family: inherit;
@@ -876,7 +881,7 @@ body {
 }
 
 .mob-btn.primary {
-  background: var(--accent-green);
+  background: rgba(79, 166, 79, 0.86);
   color: #fff;
   border-color: #1f4d1f;
 }
@@ -940,7 +945,7 @@ body {
   max-width: 94vw;
   max-height: 92vh;
   overflow-y: auto;
-  background: var(--parchment);
+  background: rgba(244, 230, 200, 0.94);
   border: 4px solid var(--wood-dark);
   box-shadow: inset 0 0 0 4px var(--wood-light), 0 14px 40px rgba(0, 0, 0, 0.75);
   border-radius: 8px;
@@ -1074,7 +1079,7 @@ body {
 }
 
 .toast {
-  background: rgba(33, 21, 13, 0.92);
+  background: rgba(33, 21, 13, 0.84);
   color: #fff6df;
   border: 2px solid var(--wood-light);
   padding: 6px 14px;
@@ -1181,7 +1186,7 @@ body.is-fullscreen .mob-mb1-btn {
 }
 
 /* =========================
-   Top-Left Collapsible Bot Menu
+   Top-Left / Top-Right Collapsible Bot Menus
    ========================= */
 .bot-menu {
   pointer-events: auto;
@@ -1200,16 +1205,17 @@ body.is-fullscreen .mob-mb1-btn {
   font-size: 13px;
   font-weight: 700;
   color: var(--ink);
-  background: var(--parchment);
-  border: 3px solid var(--wood-dark);
-  box-shadow: inset 0 0 0 2px var(--wood-light), var(--shadow-pixel);
+  background: rgba(244, 230, 200, 0.78);
+  backdrop-filter: blur(2px);
+  border: 3px solid rgba(44, 27, 18, 0.88);
+  box-shadow: inset 0 0 0 2px rgba(120, 75, 42, 0.72), var(--shadow-pixel);
   border-radius: 4px;
   padding: 5px 10px;
   cursor: pointer;
 }
 
 .bot-tab-btn:hover {
-  background: #fff7e2;
+  background: rgba(255, 247, 226, 0.9);
 }
 
 .bot-status-pill {
@@ -1236,9 +1242,10 @@ body.is-fullscreen .mob-mb1-btn {
 .bot-panel {
   margin-top: 6px;
   width: 100%;
-  background: var(--parchment);
-  border: 3px solid var(--wood-dark);
-  box-shadow: inset 0 0 0 3px var(--wood-light), var(--shadow-pixel);
+  background: rgba(244, 230, 200, 0.82);
+  backdrop-filter: blur(2px);
+  border: 3px solid rgba(44, 27, 18, 0.88);
+  box-shadow: inset 0 0 0 3px rgba(120, 75, 42, 0.72), var(--shadow-pixel);
   border-radius: 4px;
   padding: 9px 10px;
   display: flex;
@@ -1250,11 +1257,14 @@ body.is-fullscreen .mob-mb1-btn {
 
 .bot-master-row {
   display: flex;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 
-.bot-master-row #btn-bot-toggle {
+.bot-master-row #btn-bot-toggle,
+.bot-master-row #btn-p2-bot-toggle {
   flex: 1;
+  min-width: 90px;
 }
 
 .bot-settings-list {
@@ -1270,7 +1280,7 @@ body.is-fullscreen .mob-mb1-btn {
   gap: 8px;
   font-size: 12px;
   font-weight: 700;
-  background: var(--parchment-dark);
+  background: rgba(220, 195, 149, 0.78);
   border: 1px solid var(--wood-light);
   border-radius: 3px;
   padding: 4px 7px;
@@ -1289,7 +1299,7 @@ body.is-fullscreen .mob-mb1-btn {
   font-family: inherit;
   font-size: 11px;
   font-weight: 700;
-  background: var(--parchment);
+  background: rgba(244, 230, 200, 0.9);
   color: var(--ink);
   border: 2px solid var(--wood-dark);
   border-radius: 3px;
@@ -1300,7 +1310,7 @@ body.is-fullscreen .mob-mb1-btn {
   font-size: 11px;
   font-weight: 700;
   color: var(--ink-muted);
-  background: var(--parchment-dark);
+  background: rgba(220, 195, 149, 0.8);
   border: 1px solid var(--wood-light);
   border-radius: 3px;
   padding: 4px 7px;
@@ -1349,7 +1359,7 @@ body.is-fullscreen .mob-mb1-btn {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 10px;
-  background: var(--parchment-dark);
+  background: rgba(220, 195, 149, 0.82);
   border: 2px solid var(--wood-light);
   border-radius: 4px;
   font-size: 12px;
@@ -1389,7 +1399,7 @@ body.is-fullscreen .mob-mb1-btn {
 
 .coop-room-status {
   padding: 7px 10px;
-  background: var(--parchment-dark);
+  background: rgba(220, 195, 149, 0.82);
   border: 2px solid var(--wood-light);
   border-radius: 4px;
   font-size: 12px;
@@ -1402,7 +1412,7 @@ body.is-fullscreen .mob-mb1-btn {
   align-items: center;
   gap: 14px;
   padding: 12px;
-  background: var(--parchment-dark);
+  background: rgba(220, 195, 149, 0.85);
   border: 2px solid var(--wood-light);
   border-radius: 4px;
 }
@@ -1440,7 +1450,7 @@ body.is-fullscreen .mob-mb1-btn {
 .coop-chat-log {
   height: 110px;
   overflow-y: auto;
-  background: #fff8e8;
+  background: rgba(255, 248, 232, 0.85);
   border: 2px solid var(--wood-light);
   border-radius: 4px;
   padding: 6px 8px;
@@ -1482,4 +1492,413 @@ body.is-fullscreen .mob-mb1-btn {
     flex-direction: column;
     text-align: center;
   }
+}
+
+/* =========================
+   Player Tags & P2 Co-op Stack
+   ========================= */
+.player-tag {
+  display: none;
+  position: absolute;
+  top: -9px;
+  left: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: #2f6c2f;
+  color: #fff;
+  border: 1px solid var(--wood-dark);
+}
+
+.player-tag.p2 {
+  left: auto;
+  right: 6px;
+  background: #2f6c9e;
+}
+
+.hud-top-right-stack {
+  position: fixed;
+  top: 46px;
+  right: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.hud-p2-panel {
+  position: relative;
+  min-width: 170px;
+}
+
+.p2-bot-menu {
+  align-items: flex-end;
+}
+
+/* =========================
+   Split-Screen Co-op Minimal Corner Layout
+   ========================= */
+body.coop-active .player-tag {
+  display: inline-block;
+}
+
+body.coop-active .hud-top-left-stack {
+  top: 38px;
+  left: 6px;
+  gap: 4px;
+}
+
+body.coop-active .hud-top-right-stack {
+  top: 38px;
+  right: 6px;
+  gap: 4px;
+}
+
+body.coop-active .hud-top-left,
+body.coop-active .hud-p2-panel {
+  min-width: 148px;
+  max-width: 178px;
+  padding: 6px 8px 5px;
+  border-width: 2px;
+  box-shadow: inset 0 0 0 2px rgba(120, 75, 42, 0.55), 0 2px 0 rgba(0, 0, 0, 0.35);
+  background: rgba(244, 230, 200, 0.66);
+}
+
+body.coop-active .stat-row {
+  gap: 4px;
+  margin-bottom: 3px;
+}
+
+body.coop-active .stat-label {
+  font-size: 10px;
+  width: 16px;
+}
+
+body.coop-active .bar-track {
+  height: 9px;
+  border-width: 1px;
+}
+
+body.coop-active .stat-value {
+  font-size: 10px;
+  min-width: 42px;
+}
+
+body.coop-active .meta-row {
+  gap: 4px;
+  margin-top: 3px;
+  font-size: 10px;
+}
+
+body.coop-active .gold-badge,
+body.coop-active .xp-badge,
+body.coop-active .carry-badge,
+body.coop-active .coop-hud-badge {
+  padding: 1px 4px;
+  border-width: 1px;
+  font-size: 10px;
+}
+
+body.coop-active .bot-menu {
+  width: 178px;
+}
+
+body.coop-active .bot-tab-btn {
+  padding: 3px 7px;
+  font-size: 11px;
+  border-width: 2px;
+  background: rgba(244, 230, 200, 0.68);
+}
+
+body.coop-active .bot-panel {
+  padding: 6px;
+  gap: 5px;
+  border-width: 2px;
+  max-height: 46vh;
+  background: rgba(244, 230, 200, 0.78);
+}
+
+body.coop-active .bot-setting-row {
+  font-size: 10px;
+  padding: 2px 5px;
+}
+
+body.coop-active .bot-status-line {
+  font-size: 10px;
+  padding: 2px 5px;
+}
+
+/* Move shared calendar/clock/buttons to a compact top-center bar in co-op */
+body.coop-active #hud-system-panel {
+  top: 6px;
+  right: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 0;
+  max-width: calc(100vw - 140px);
+  padding: 4px 8px;
+  border-width: 2px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(244, 230, 200, 0.68);
+}
+
+body.coop-active #hud-system-panel .calendar-row,
+body.coop-active #hud-system-panel .clock-row {
+  margin-bottom: 0;
+  font-size: 11px;
+  gap: 4px;
+}
+
+body.coop-active #hud-system-panel .map-size-badge {
+  display: none;
+}
+
+body.coop-active #hud-system-panel .hud-actions {
+  gap: 3px;
+}
+
+body.coop-active #hud-system-panel .hud-actions .retro-btn.small {
+  padding: 2px 5px;
+  font-size: 10px;
+}
+
+body.coop-active .controls-hint {
+  display: none;
+}
+
+/* =========================
+   Minimal Compact UI Theme (ui-minimal)
+   ========================= */
+body.ui-minimal .player-tag {
+  display: inline-block;
+}
+
+body.ui-minimal .fullscreen-btn {
+  top: 6px;
+  left: 6px;
+  padding: 3px 6px;
+  font-size: 10px;
+  background: rgba(244, 230, 200, 0.68);
+}
+
+body.ui-minimal .hud-top-left-stack {
+  top: 32px;
+  left: 6px;
+  gap: 4px;
+}
+
+body.ui-minimal .hud-top-right-stack {
+  top: 32px;
+  right: 6px;
+  gap: 4px;
+}
+
+body.ui-minimal .hud-panel {
+  background: rgba(244, 230, 200, 0.64);
+  backdrop-filter: blur(2px);
+  border-width: 2px;
+  box-shadow: inset 0 0 0 1px rgba(120, 75, 42, 0.55), 0 2px 0 rgba(0, 0, 0, 0.3);
+  padding: 6px 8px;
+}
+
+body.ui-minimal .hud-top-left,
+body.ui-minimal .hud-p2-panel {
+  min-width: 146px;
+  max-width: 185px;
+}
+
+body.ui-minimal .hud-top-right {
+  top: 6px;
+  right: 6px;
+  min-width: 0;
+  padding: 5px 7px;
+}
+
+body.ui-minimal .stat-row {
+  gap: 4px;
+  margin-bottom: 3px;
+}
+
+body.ui-minimal .stat-label {
+  font-size: 10px;
+  width: 16px;
+}
+
+body.ui-minimal .bar-track {
+  height: 9px;
+  border-width: 1px;
+}
+
+body.ui-minimal .stat-value {
+  font-size: 10px;
+  min-width: 42px;
+}
+
+body.ui-minimal .meta-row {
+  gap: 4px;
+  margin-top: 3px;
+  font-size: 10px;
+}
+
+body.ui-minimal .gold-badge,
+body.ui-minimal .xp-badge,
+body.ui-minimal .carry-badge,
+body.ui-minimal .coop-hud-badge {
+  padding: 1px 4px;
+  border-width: 1px;
+  font-size: 10px;
+}
+
+body.ui-minimal .calendar-row {
+  font-size: 11px;
+  gap: 5px;
+  margin-bottom: 2px;
+}
+
+body.ui-minimal .map-size-badge {
+  display: none;
+}
+
+body.ui-minimal .clock-row {
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+
+body.ui-minimal .hud-actions {
+  gap: 3px;
+}
+
+body.ui-minimal .hud-actions .retro-btn.small {
+  padding: 2px 5px;
+  font-size: 10px;
+}
+
+body.ui-minimal .bot-menu {
+  width: 182px;
+}
+
+body.ui-minimal .bot-tab-btn {
+  padding: 3px 7px;
+  font-size: 11px;
+  border-width: 2px;
+  background: rgba(244, 230, 200, 0.64);
+}
+
+body.ui-minimal .bot-panel {
+  padding: 6px;
+  gap: 5px;
+  border-width: 2px;
+  background: rgba(244, 230, 200, 0.74);
+  max-height: 46vh;
+}
+
+body.ui-minimal .bot-setting-row {
+  font-size: 10px;
+  padding: 2px 5px;
+}
+
+body.ui-minimal .bot-status-line {
+  font-size: 10px;
+  padding: 2px 5px;
+}
+
+body.ui-minimal .quickbar {
+  padding: 4px;
+  gap: 4px;
+  background: rgba(74, 46, 29, 0.62);
+}
+
+body.ui-minimal .quick-slot {
+  width: 40px;
+  height: 40px;
+  background: rgba(220, 195, 149, 0.7);
+}
+
+body.ui-minimal .slot-icon {
+  width: 26px;
+  height: 26px;
+}
+
+body.ui-minimal .controls-hint {
+  display: none;
+}
+
+body.ui-minimal .context-prompt {
+  bottom: 66px;
+  padding: 3px 9px;
+  font-size: 11px;
+  background: rgba(34, 21, 13, 0.74);
+}
+
+/* Minimal, non-blocking floating Co-op Lobby modal */
+body.ui-minimal #coop-modal {
+  background: transparent;
+  pointer-events: none;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 58px 8px 8px;
+}
+
+body.ui-minimal #coop-modal .coop-modal-window {
+  width: 300px;
+  max-width: 92vw;
+  max-height: calc(100vh - 76px);
+  pointer-events: auto;
+  background: rgba(244, 230, 200, 0.8);
+  backdrop-filter: blur(4px);
+  border-width: 2px;
+}
+
+body.ui-minimal #coop-modal .modal-header {
+  padding: 6px 10px;
+}
+
+body.ui-minimal #coop-modal .modal-header h2 {
+  font-size: 13px;
+}
+
+body.ui-minimal #coop-modal .coop-lobby-body {
+  padding: 8px;
+  gap: 6px;
+}
+
+body.ui-minimal #coop-modal .lobby-meta-row,
+body.ui-minimal #coop-modal .coop-room-status {
+  padding: 4px 6px;
+  font-size: 10px;
+}
+
+body.ui-minimal #coop-modal .retro-input {
+  padding: 3px 5px;
+  font-size: 11px;
+}
+
+body.ui-minimal #coop-modal .retro-btn {
+  padding: 3px 7px;
+  font-size: 11px;
+}
+
+body.ui-minimal #coop-modal .qr-panel {
+  flex-direction: column;
+  padding: 6px;
+  gap: 6px;
+}
+
+body.ui-minimal #coop-modal #coop-qr-canvas {
+  width: 104px;
+  height: 104px;
+}
+
+body.ui-minimal #coop-modal .coop-chat-log {
+  height: 68px;
+  font-size: 10px;
+  padding: 4px 5px;
+  background: rgba(255, 248, 232, 0.72);
 }
