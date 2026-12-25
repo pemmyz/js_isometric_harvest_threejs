@@ -73,6 +73,7 @@ export class NetworkClient {
     this.signalingRetryAttempts = 0;
     this.unansweredPings = 0;
     this.awaitingPong = false;
+    this._pingInFlight = false;
 
     this._bindBrowserLifecycle();
   }
@@ -153,6 +154,59 @@ export class NetworkClient {
       this.serverRtt = null;
       this.emit('server_ping', { rtt: null });
     }
+  }
+
+  async measurePingOnce() {
+    if (this.connected && this.conn?.open) {
+      if (!this.awaitingPong) {
+        this._sendPing(true);
+      }
+      return this.rtt;
+    }
+
+    if (navigator.onLine === false) {
+      this.serverRtt = null;
+      this.emit('server_ping', { rtt: null });
+      return null;
+    }
+
+    if (this._pingInFlight) {
+      return this.serverRtt;
+    }
+
+    this._pingInFlight = true;
+    const probeUrl = `${this.getSignalingHttpUrl()}?_=${Date.now()}`;
+    let start = performance.now();
+
+    try {
+      const response = await fetch(probeUrl, { method: 'GET', cache: 'no-store' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      this.serverRtt = Math.max(0, Math.round(performance.now() - start));
+      this.emit('server_ping', { rtt: this.serverRtt });
+    } catch {
+      if (window.location.protocol.startsWith('http')) {
+        try {
+          start = performance.now();
+          const res = await fetch(`./index.html?_=${Date.now()}`, {
+            method: 'HEAD',
+            cache: 'no-store',
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          this.serverRtt = Math.max(0, Math.round(performance.now() - start));
+          this.emit('server_ping', { rtt: this.serverRtt });
+        } catch {
+          this.serverRtt = null;
+          this.emit('server_ping', { rtt: null });
+        }
+      } else {
+        this.serverRtt = null;
+        this.emit('server_ping', { rtt: null });
+      }
+    } finally {
+      this._pingInFlight = false;
+    }
+
+    return this.serverRtt;
   }
 
   _startServerPing() {

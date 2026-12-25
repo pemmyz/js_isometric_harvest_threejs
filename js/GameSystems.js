@@ -14,7 +14,24 @@ export class GameSystems {
   constructor(worldState) {
     this.world = worldState;
     this.options = {};
+    this.getPlayerState = null;
     this.resetNewGame();
+  }
+
+  createEmptySessionStats() {
+    return {
+      fallenTrees: 0,
+      collectedTrees: 0,
+      destroyedRocks: 0,
+      harvestedPlants: 0,
+      plantedPlants: 0,
+      distanceTravelled: 0,
+      travelTimeSeconds: 0,
+    };
+  }
+
+  resetSessionStats() {
+    this.sessionStats = this.createEmptySessionStats();
   }
 
   resetNewGame() {
@@ -46,6 +63,8 @@ export class GameSystems {
       watering_can: 1,
     };
     this.waterLevel = TOOL_TIERS[1].waterCap;
+    this.playerPos = null;
+    this.resetSessionStats();
 
     // Starting equipment & seeds
     this.slots[0] = { itemId: 'axe', qty: 1 };
@@ -77,6 +96,7 @@ export class GameSystems {
       selectedQuickIdx: this.selectedQuickIdx,
       toolTiers: this.toolTiers,
       waterLevel: this.waterLevel,
+      playerPos: this.getPlayerState ? this.getPlayerState() : this.playerPos,
     };
   }
 
@@ -104,6 +124,8 @@ export class GameSystems {
     this.selectedQuickIdx = data.selectedQuickIdx ?? 0;
     this.toolTiers = data.toolTiers || { axe: 1, pickaxe: 1, hoe: 1, watering_can: 1 };
     this.waterLevel = data.waterLevel ?? TOOL_TIERS[this.toolTiers.watering_can || 1].waterCap;
+    this.playerPos = data.playerPos || null;
+    this.resetSessionStats();
   }
 
   getCurrentSeason() {

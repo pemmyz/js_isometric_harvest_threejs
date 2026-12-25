@@ -140,6 +140,7 @@ const player = new PlayerController(worldState, sceneWorld, systems, audio, ui);
 const net = new NetworkClient();
 
 systems.options = gameOptions;
+systems.getPlayerState = () => player.exportLocation();
 player.setOptions(gameOptions);
 player.setBotSettings(botSettings);
 player.setP2BotSettings(p2BotSettings);
@@ -164,6 +165,29 @@ syncAudioUI();
 
 ui.setCoopName(net.getUsername());
 ui.setPeerInfo(net.peer?.id || '--', net.rtt, net.serverRtt);
+
+let statsPingTimer = null;
+function updateStatsPingDisplay() {
+  if (net.connected && typeof net.rtt === 'number') {
+    ui.setStatsPing(net.rtt, true);
+  } else {
+    ui.setStatsPing(net.serverRtt, false);
+  }
+}
+
+ui.onStatsToggle = (isOpen) => {
+  if (statsPingTimer) {
+    clearInterval(statsPingTimer);
+    statsPingTimer = null;
+  }
+  if (isOpen) {
+    updateStatsPingDisplay();
+    net.measurePingOnce().then(updateStatsPingDisplay);
+    statsPingTimer = setInterval(() => {
+      net.measurePingOnce().then(updateStatsPingDisplay);
+    }, 2000);
+  }
+};
 
 ui.onOptionsChange = (newOpts) => {
   const wasDev = isDevModeActive(gameOptions);
@@ -536,6 +560,7 @@ ui.onCoopDisconnect = () => {
   ui.hideCoopInviteQR();
   ui.setCoopStatus('Disconnected from room.');
   syncLayoutClasses();
+  updateStatsPingDisplay();
   ui.toast('Disconnected from online co-op session.');
 };
 
@@ -559,10 +584,12 @@ net.on('peer_status', (msg) => {
 
 net.on('ping', (msg) => {
   ui.setPeerInfo(net.peer?.id || '--', msg.rtt, net.serverRtt);
+  updateStatsPingDisplay();
 });
 
 net.on('server_ping', (msg) => {
   ui.setPeerInfo(net.peer?.id || '--', net.rtt, msg.rtt);
+  updateStatsPingDisplay();
 });
 
 net.on('room_created', (msg) => {
@@ -963,6 +990,7 @@ function handleSleep(fainted = false) {
   }
 
   res.savePromise?.then((savedOk) => {
+    ui.refreshStatsPanel();
     if (!savedOk) {
       audio.play('error');
       ui.toast('Save failed: browser storage full. Clear an old slot in Main Menu or Options.', 'warn');
@@ -975,6 +1003,7 @@ function handleSleep(fainted = false) {
 ui.onSleepConfirm = () => handleSleep(false);
 ui.onManualSave = async () => {
   const savedOk = await worldState.saveToStorage(systems.exportState(), worldState.activeSlot);
+  ui.refreshStatsPanel();
   if (savedOk) {
     audio.play('pickup');
     ui.toast(`Saved to Slot ${worldState.activeSlot + 1}!`, 'good');
@@ -1008,6 +1037,7 @@ ui.onSelectNewSlot = (slotIdx, mapScale = ui.selectedMapScale || 1) => {
   syncBotMenuUI();
   syncP2BotMenuUI();
   worldState.saveToStorage(systems.exportState(), slotIdx).then((savedOk) => {
+    ui.refreshStatsPanel();
     if (!savedOk) {
       ui.toast(`Started ${scale}x (${size}×${size}), but storage is full — clear another slot to save.`, 'warn');
     } else {
@@ -1029,6 +1059,9 @@ ui.onSelectLoadSlot = async (slotIdx) => {
         systems.upgradeAllToolsToMax();
       }
       player.resetToSpawn();
+      if (saved.playerPos) {
+        player.importLocation(saved.playerPos);
+      }
       sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id, player.wx, player.wz);
       camTarget.set(player.wx, 0, player.wz);
       camTarget2.set(player.p2.wx, 0, player.p2.wz);

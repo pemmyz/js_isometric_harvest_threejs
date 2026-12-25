@@ -1060,7 +1060,23 @@ export class WorldState {
         compactSlots.push(s.qty === 1 ? [i, code] : [i, code, s.qty]);
       }
     }
-    return [
+
+    const pp = gs.playerPos;
+    const packedPos = pp && Number.isFinite(pp.wx) && Number.isFinite(pp.wz)
+      ? [
+          Math.round(pp.wx * 100) / 100,
+          Math.round(pp.wz * 100) / 100,
+          pp.dir || 0,
+          pp.inInterior ? 1 : 0,
+          Math.round((pp.outdoorReturn?.wx ?? pp.wx) * 100) / 100,
+          Math.round((pp.outdoorReturn?.wz ?? pp.wz) * 100) / 100,
+          Math.round((pp.p2?.wx ?? pp.wx + 1) * 100) / 100,
+          Math.round((pp.p2?.wz ?? pp.wz) * 100) / 100,
+          pp.p2?.dir || 0,
+        ]
+      : null;
+
+    const packed = [
       Math.round((gs.hp ?? 100) * 100) / 100,
       gs.maxHp ?? 100,
       Math.round((gs.energy ?? 100) * 100) / 100,
@@ -1080,6 +1096,8 @@ export class WorldState {
       compactSlots,
       gs.backpackLevel ?? 5,
     ];
+    if (packedPos) packed.push(packedPos);
+    return packed;
   }
 
   _unpackGameStateCompact(raw) {
@@ -1094,6 +1112,23 @@ export class WorldState {
       const itemId = typeof entry[1] === 'number' ? (V3_CODE_TO_ITEM[entry[1]] ?? 'wood') : entry[1];
       slots[idx] = { itemId, qty: entry[2] ?? 1 };
     }
+    const rawPos = Array.isArray(raw[18]) ? raw[18] : null;
+    const playerPos = rawPos && Number.isFinite(rawPos[0]) && Number.isFinite(rawPos[1])
+      ? {
+          wx: rawPos[0],
+          wz: rawPos[1],
+          dir: rawPos[2] ?? 0,
+          inInterior: Boolean(rawPos[3]),
+          outdoorReturn: {
+            wx: rawPos[4] ?? rawPos[0],
+            wz: rawPos[5] ?? rawPos[1],
+          },
+          p2: Number.isFinite(rawPos[6]) && Number.isFinite(rawPos[7])
+            ? { wx: rawPos[6], wz: rawPos[7], dir: rawPos[8] ?? 0 }
+            : null,
+        }
+      : null;
+
     return {
       hp: raw[0] ?? 100,
       maxHp: raw[1] ?? 100,
@@ -1118,6 +1153,7 @@ export class WorldState {
         watering_can: tt[3] || 1,
       },
       waterLevel: raw[15] ?? 0,
+      playerPos,
     };
   }
 
@@ -1462,6 +1498,22 @@ export class WorldState {
       WorldState.clearSlot(i);
     }
     localStorage.removeItem(LEGACY_SAVE_KEY);
+  }
+
+  static getSlotSize(slotIdx) {
+    try {
+      const slotKey = WorldState.slotKey(slotIdx);
+      const metaKey = WorldState.metaKey(slotIdx);
+      const slotVal = localStorage.getItem(slotKey);
+      const metaVal = localStorage.getItem(metaKey);
+      if (slotVal === null && metaVal === null) return 0;
+      let bytes = 0;
+      if (slotVal !== null) bytes += (slotKey.length + slotVal.length) * 2;
+      if (metaVal !== null) bytes += (metaKey.length + metaVal.length) * 2;
+      return bytes;
+    } catch {
+      return 0;
+    }
   }
 
   static getStorageUsage() {

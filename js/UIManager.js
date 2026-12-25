@@ -41,6 +41,7 @@ export class UIManager {
     this.onQuickSlotClick = null;
     this.onSelectNewSlot = null;
     this.onSelectLoadSlot = null;
+    this.onStatsToggle = null;
 
     // Co-op P2P callbacks
     this.onCoopCreate = null;
@@ -60,7 +61,16 @@ export class UIManager {
     document.getElementById('btn-inventory').addEventListener('click', () => this.toggleInventory());
     document.getElementById('btn-shop').addEventListener('click', () => this.toggleShop());
     document.getElementById('btn-coop')?.addEventListener('click', () => this.toggleCoopModal());
+    document.getElementById('btn-stats')?.addEventListener('click', () => this.toggleStatsPanel());
+    document.getElementById('btn-stats-close')?.addEventListener('click', () => this.toggleStatsPanel(false));
     document.getElementById('btn-options').addEventListener('click', () => this.toggleOptions());
+
+    const statsPanelEl = document.getElementById('stats-panel');
+    if (statsPanelEl) {
+      ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend'].forEach((evt) => {
+        statsPanelEl.addEventListener(evt, (e) => e.stopPropagation());
+      });
+    }
 
     document.getElementById('btn-dev-mode')?.addEventListener('click', () => {
       const devActive = Boolean(
@@ -281,6 +291,71 @@ export class UIManager {
     const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
     const ss = String(s % 60).padStart(2, '0');
     return `${hh}:${mm}:${ss}`;
+  }
+
+  _formatShortDuration(seconds) {
+    const s = Math.max(0, Math.floor(seconds || 0));
+    const hh = Math.floor(s / 3600);
+    const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+    const ss = String(s % 60).padStart(2, '0');
+    return hh > 0 ? `${String(hh).padStart(2, '0')}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
+
+  isStatsOpen() {
+    const panel = document.getElementById('stats-panel');
+    return Boolean(panel && !panel.classList.contains('hidden'));
+  }
+
+  toggleStatsPanel(force = null) {
+    const panel = document.getElementById('stats-panel');
+    const btn = document.getElementById('btn-stats');
+    if (!panel) return;
+    const willOpen = force !== null ? Boolean(force) : panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !willOpen);
+    btn?.classList.toggle('active', willOpen);
+    btn?.setAttribute('aria-expanded', String(willOpen));
+    if (willOpen) {
+      this.refreshStatsPanel();
+    }
+    if (this.onStatsToggle) {
+      this.onStatsToggle(willOpen);
+    }
+  }
+
+  setStatsPing(ms, isP2P = false) {
+    const el = document.getElementById('stat-ping');
+    if (!el) return;
+    el.classList.remove('ping-good', 'ping-medium', 'ping-bad');
+    if (typeof ms !== 'number' || Number.isNaN(ms)) {
+      el.textContent = navigator.onLine === false ? 'Offline' : '-- ms';
+      return;
+    }
+    el.textContent = isP2P ? `${ms} ms (P2P)` : `${ms} ms`;
+    if (ms < 80) el.classList.add('ping-good');
+    else if (ms <= 180) el.classList.add('ping-medium');
+    else el.classList.add('ping-bad');
+  }
+
+  refreshStatsPanel() {
+    if (!this.isStatsOpen()) return;
+    const stats = this.systems.sessionStats || {};
+    const slotBytes = WorldState.getSlotSize(this.systems.world?.activeSlot ?? 0);
+
+    const setTxt = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = String(val);
+    };
+
+    setTxt('stat-save-size', this._formatBytes(slotBytes));
+    setTxt('stat-fallen-trees', stats.fallenTrees || 0);
+    setTxt('stat-collected-trees', stats.collectedTrees || 0);
+    setTxt('stat-destroyed-rocks', stats.destroyedRocks || 0);
+    setTxt('stat-harvested-plants', stats.harvestedPlants || 0);
+    setTxt('stat-planted-plants', stats.plantedPlants || 0);
+    setTxt(
+      'stat-travelled',
+      `${(stats.distanceTravelled || 0).toFixed(1)} m (${this._formatShortDuration(stats.travelTimeSeconds || 0)})`
+    );
   }
 
   openConfirm(message, onConfirm, title = '⚠️ Confirm Slot Clear', okLabel = '🗑️ Yes, Clear Slot') {
@@ -717,6 +792,10 @@ export class UIManager {
       document.getElementById('water-text').textContent = `${s.waterLevel}/${cap}`;
     } else {
       waterWrap.classList.add('hidden');
+    }
+
+    if (this.isStatsOpen()) {
+      this.refreshStatsPanel();
     }
   }
 

@@ -93,6 +93,7 @@ export class PlayerController {
     this.p2Systems = {
       get world() { return self.world; },
       get options() { return self.p2Options; },
+      get sessionStats() { return self.systems.sessionStats; },
       get slots() { return self.systems.slots; },
       get toolTiers() { return self.systems.toolTiers; },
       get waterLevel() { return self.systems.waterLevel; },
@@ -220,6 +221,9 @@ export class PlayerController {
       }
       this.sceneWorld.syncDrops();
       this.systems.addXp(def.xp);
+      if (this.systems.sessionStats) {
+        this.systems.sessionStats.fallenTrees += 1;
+      }
       this.emitTileUpdate(tile);
       this.emitDropsSync();
     };
@@ -257,6 +261,55 @@ export class PlayerController {
 
   goHomeP2() {
     return this.p2Bot.goHome();
+  }
+
+  exportLocation() {
+    return {
+      wx: this.wx,
+      wz: this.wz,
+      dir: this.dir,
+      inInterior: this.inInterior,
+      outdoorReturn: { wx: this.outdoorReturn.wx, wz: this.outdoorReturn.wz },
+      p2: {
+        wx: this.p2.wx,
+        wz: this.p2.wz,
+        dir: this.p2.dir,
+      },
+    };
+  }
+
+  importLocation(loc) {
+    if (!loc || !Number.isFinite(loc.wx) || !Number.isFinite(loc.wz)) return;
+    const half = this.world.size / 2;
+    if (loc.inInterior) {
+      const rx = Number.isFinite(loc.outdoorReturn?.wx)
+        ? Math.max(-half + 0.3, Math.min(half - 0.3, loc.outdoorReturn.wx))
+        : this.outdoorReturn.wx;
+      const rz = Number.isFinite(loc.outdoorReturn?.wz)
+        ? Math.max(-half + 0.3, Math.min(half - 0.3, loc.outdoorReturn.wz))
+        : this.outdoorReturn.wz;
+      this.outdoorReturn = { wx: rx, wz: rz };
+      this.inInterior = true;
+      this.wx = Math.max(-3.45, Math.min(3.45, loc.wx));
+      this.wz = Math.max(-2.35, Math.min(2.5, loc.wz));
+      this.dir = Number.isInteger(loc.dir) ? loc.dir : 2;
+      this.sceneWorld.setInteriorMode(true);
+    } else {
+      this.inInterior = false;
+      this.sceneWorld.setInteriorMode(false);
+      this.wx = Math.max(-half + 0.3, Math.min(half - 0.3, loc.wx));
+      this.wz = Math.max(-half + 0.3, Math.min(half - 0.3, loc.wz));
+      this.dir = Number.isInteger(loc.dir) ? loc.dir : 0;
+      this.outdoorReturn = { wx: this.wx, wz: this.wz };
+    }
+
+    if (loc.p2 && Number.isFinite(loc.p2.wx) && Number.isFinite(loc.p2.wz)) {
+      this.p2.wx = Math.max(-half + 0.3, Math.min(half - 0.3, loc.p2.wx));
+      this.p2.wz = Math.max(-half + 0.3, Math.min(half - 0.3, loc.p2.wz));
+      this.p2.dir = Number.isInteger(loc.p2.dir) ? loc.p2.dir : 0;
+    }
+
+    this.sceneWorld.updatePlayerVisual(this.wx, this.wz, this.dir, 'idle', 0);
   }
 
   setOnlineMode(enabled) {
@@ -887,9 +940,14 @@ export class PlayerController {
       if (this._canStandAt(nextX, this.wz)) this.wx = nextX;
       if (this._canStandAt(this.wx, nextZ)) this.wz = nextZ;
 
+      const stepDist = Math.hypot(this.wx - prevX, this.wz - prevZ);
+      if (stepDist > 0.0001 && this.systems.sessionStats) {
+        this.systems.sessionStats.distanceTravelled += stepDist;
+        this.systems.sessionStats.travelTimeSeconds += dt;
+      }
+
       if (this.moveTarget || this.path.length > 0) {
-        const moved = Math.hypot(this.wx - prevX, this.wz - prevZ);
-        if (moved < 0.002) {
+        if (stepDist < 0.002) {
           if (this.moveTarget) {
             this.moveTarget.stuckTimer = (this.moveTarget.stuckTimer || 0) + dt;
             if (this.moveTarget.stuckTimer > 0.35) {
@@ -1019,9 +1077,14 @@ export class PlayerController {
       if (this._canStandInterior(nx, this.wz)) this.wx = nx;
       if (this._canStandInterior(this.wx, nz)) this.wz = nz;
 
+      const stepDist = Math.hypot(this.wx - prevX, this.wz - prevZ);
+      if (stepDist > 0.0001 && this.systems.sessionStats) {
+        this.systems.sessionStats.distanceTravelled += stepDist;
+        this.systems.sessionStats.travelTimeSeconds += dt;
+      }
+
       if (this.interiorTarget) {
-        const moved = Math.hypot(this.wx - prevX, this.wz - prevZ);
-        if (moved < 0.002) {
+        if (stepDist < 0.002) {
           this.interiorTarget.stuckTimer += dt;
           if (this.interiorTarget.stuckTimer > 0.25) {
             this.interiorTarget = null;
@@ -1206,6 +1269,12 @@ export class PlayerController {
       if (dist < radius) {
         const added = this.systems.addItem(drop.itemId, drop.qty);
         if (added > 0) {
+          if (
+            this.systems.sessionStats &&
+            (drop.itemId === 'wood' || drop.itemId === 'hardwood')
+          ) {
+            this.systems.sessionStats.collectedTrees += added;
+          }
           this.audio.play('pickup');
           const name = ITEMS[drop.itemId]?.name || drop.itemId;
           this.ui.toast(`+${added} ${name}`, 'good');

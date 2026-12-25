@@ -1,3 +1,5 @@
+/* styles/main.css */
+
 :root {
   --wood-dark: #2c1b12;
   --wood-mid: #4a2e1d;
@@ -89,9 +91,20 @@ body {
   min-width: 240px;
 }
 
-.hud-top-right {
+.hud-system-stack {
+  position: fixed;
   top: 14px;
   right: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.hud-top-right {
+  position: relative;
   min-width: 240px;
   text-align: right;
 }
@@ -253,6 +266,49 @@ body {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 5px;
+}
+
+/* =========================
+   Session Stats Dropdown Panel
+   ========================= */
+.stats-panel {
+  position: relative;
+  width: 256px;
+  max-width: calc(100vw - 20px);
+  padding: 8px 10px;
+  text-align: left;
+  z-index: 15;
+}
+
+.stats-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 6px;
+  padding-bottom: 4px;
+  border-bottom: 2px solid rgba(120, 75, 42, 0.45);
+}
+
+.stats-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stats-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(220, 195, 149, 0.78);
+  border: 1px solid var(--wood-light);
+  border-radius: 3px;
+  padding: 3px 7px;
 }
 
 /* =========================
@@ -905,6 +961,15 @@ body {
     min-width: 175px;
     padding: 7px 9px;
     font-size: 12px;
+  }
+
+  .stats-panel {
+    width: 215px;
+    padding: 7px 8px;
+  }
+
+  .stats-row {
+    font-size: 11px;
   }
 
   .quick-slot {
@@ -1651,13 +1716,18 @@ body.coop-active .bot-status-line {
 }
 
 /* Move shared calendar/clock/buttons to a compact top-center bar in co-op */
-body.coop-active #hud-system-panel {
+body.coop-active #hud-system-stack {
   top: 6px;
   right: auto;
   left: 50%;
   transform: translateX(-50%);
-  min-width: 0;
+  align-items: center;
   max-width: calc(100vw - 140px);
+}
+
+body.coop-active #hud-system-panel {
+  min-width: 0;
+  max-width: 100%;
   padding: 4px 8px;
   border-width: 2px;
   display: flex;
@@ -1686,6 +1756,18 @@ body.coop-active #hud-system-panel .hud-actions {
 body.coop-active #hud-system-panel .hud-actions .retro-btn.small {
   padding: 2px 5px;
   font-size: 10px;
+}
+
+body.coop-active .stats-panel {
+  width: 230px;
+  padding: 6px 8px;
+  border-width: 2px;
+  background: rgba(244, 230, 200, 0.78);
+}
+
+body.coop-active .stats-row {
+  font-size: 10px;
+  padding: 2px 5px;
 }
 
 body.coop-active .controls-hint {
@@ -1733,11 +1815,30 @@ body.ui-minimal .hud-p2-panel {
   max-width: 185px;
 }
 
-body.ui-minimal .hud-top-right {
+body.ui-minimal .hud-system-stack {
   top: 6px;
   right: 6px;
+}
+
+body.ui-minimal .hud-top-right {
   min-width: 0;
   padding: 5px 7px;
+}
+
+body.ui-minimal .stats-panel {
+  width: 220px;
+  padding: 6px 8px;
+  background: rgba(244, 230, 200, 0.74);
+}
+
+body.ui-minimal .stats-panel-header {
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+
+body.ui-minimal .stats-row {
+  font-size: 10px;
+  padding: 2px 5px;
 }
 
 body.ui-minimal .stat-row {

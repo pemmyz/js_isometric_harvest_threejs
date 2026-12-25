@@ -551,6 +551,9 @@ export class PlayerActions {
           }
           tile.rock = null;
           tile.state = TILE_STATE.CLEARED;
+          if (this.systems.sessionStats) {
+            this.systems.sessionStats.destroyedRocks += 1;
+          }
           this.sceneWorld.syncTileObject(tile);
           this.sceneWorld.syncDrops();
           this.systems.addXp(def.xp);
@@ -646,6 +649,9 @@ export class PlayerActions {
     }
 
     if (planted > 0) {
+      if (this.systems.sessionStats) {
+        this.systems.sessionStats.plantedPlants += planted;
+      }
       this.audio.play('plant');
       p.actionLock = 0.22;
       p.animName = 'plant';
@@ -676,6 +682,9 @@ export class PlayerActions {
     p.animName = 'harvest';
     this.sceneWorld.spawnParticles(tile.gx, tile.gz, def.color, 9, 2.0, 0.45);
     this.systems.addXp(def.xp);
+    if (this.systems.sessionStats) {
+      this.systems.sessionStats.harvestedPlants += 1;
+    }
     this.ui.toast(`Harvested +${qty} ${def.name}!`, 'good');
 
     if (def.regrowDays > 0) {
