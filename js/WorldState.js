@@ -301,7 +301,7 @@ export class WorldState {
     const tile = this.getTile(gx, gz);
     if (!tile) return false;
     if (tile.isPond || tile.isCabin || tile.isShippingBin) return false;
-    if (tile.tree && !tile.tree.falling) return false;
+    if (tile.tree) return false; // includes stumps & falling trees
     if (tile.rock) return false;
     if (tile.decor && tile.decor.kind === 'fence') return false;
     return true;

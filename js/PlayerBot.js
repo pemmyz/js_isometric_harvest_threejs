@@ -21,9 +21,12 @@ export class PlayerBot {
     this.goHomeRequested = false;
     this.sleepStuckTimer = 0;
     this.sleepClearingActive = false;
+    this.sleepRerouteDone = false;
     this.lastSleepCheckPos = null;
+    this.lastSleepNextStep = null;
     this.sleepClearAnchor = null;
     this.sleepClearBlockerCount = 0;
+    this.sleepAvoidKeys = new Map();
     this.actionCooldown = 0;
     this.status = 'Off';
     this.skipTiles = new Map();
@@ -41,7 +44,9 @@ export class PlayerBot {
   _resetSleepStuck() {
     this.sleepStuckTimer = 0;
     this.sleepClearingActive = false;
+    this.sleepRerouteDone = false;
     this.lastSleepCheckPos = null;
+    this.lastSleepNextStep = null;
     this.sleepClearAnchor = null;
     this.sleepClearBlockerCount = 0;
   }
@@ -57,6 +62,7 @@ export class PlayerBot {
       this.sleepPhase = 'none';
       this.goHomeRequested = false;
       this._resetSleepStuck();
+      this.sleepAvoidKeys.clear();
       this.skipTiles.clear();
       this.player.path = [];
       this.player.moveTarget = null;
@@ -95,6 +101,7 @@ export class PlayerBot {
     this.sleepPhase = 'none';
     this.goHomeRequested = false;
     this._resetSleepStuck();
+    this.sleepAvoidKeys.clear();
     this.skipTiles.clear();
     if (this.player.options.botMode) this.center = null;
   }
@@ -119,8 +126,15 @@ export class PlayerBot {
 
   updateGoHome() {
     const p = this.player;
-    if (!this.goHomeRequested || p.inInterior || p.path.length > 0 || p.moveTarget) return;
+    if (!this.goHomeRequested || p.inInterior) return;
+
     const pg = p.getGridPos();
+    if (this.sleepClearingActive && this._stepSleepClearing(pg)) {
+      return;
+    }
+
+    if (p.path.length > 0 || p.moveTarget) return;
+
     if (!this._tryNightSleep(pg)) {
       this.status = 'Cannot reach cabin';
       this.actionCooldown = 0.5;
@@ -193,6 +207,9 @@ export class PlayerBot {
   }
 
   _findBlockerTask(pg, goalGx, goalGz, labelPrefix = 'Clearing path') {
+    const trapped = this._findPlayerBlockingObstacle(labelPrefix);
+    if (trapped) return trapped;
+
     const passable = (x, z) => this.world.isWalkable(x, z) || this._canClearObstacle(this.world.getTile(x, z));
     const stepCost = (x, z) => (this.world.isWalkable(x, z) ? 0 : 25);
     const path = this.world.findPathAStar(
@@ -212,9 +229,9 @@ export class PlayerBot {
 
     const tile = this.world.getTile(blockerNode.gx, blockerNode.gz);
     if (!tile) return null;
-    if (tile.tree) return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'axe', label: labelPrefix };
-    if (tile.rock) return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'pickaxe', label: labelPrefix };
-    if (tile.prop) return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'axe', label: labelPrefix };
+    if (tile.tree || tile.rock || tile.prop || tile.decor) {
+      return this._makeBreakTask(tile, labelPrefix);
+    }
     return null;
   }
 
@@ -336,6 +353,12 @@ export class PlayerBot {
       return true;
     }
 
+    const trapped = this._findPlayerBlockingObstacle('Clearing blocking');
+    if (trapped) {
+      this._dispatchTask(trapped, null, pg, this.player, performance.now());
+      return true;
+    }
+
     const cabinGx = this.world.cabinOrigin.gx;
     const cabinGz = this.world.cabinOrigin.gz + 1;
     const path = this.world.findPathAStar(pg.gx, pg.gz, cabinGx, cabinGz, true);
@@ -384,19 +407,70 @@ export class PlayerBot {
 
   _canBreakTile(tile) {
     if (!tile || tile.isPond || tile.isCabin || tile.isShippingBin) return false;
-    if (tile.tree) return !tile.tree.falling;
+    if (tile.tree) return Boolean(tile.tree.isStump || !tile.tree.falling);
     if (tile.rock) {
       const reqTier = ROCK_TYPES[tile.rock.type].minTier;
       return this.systems.toolTiers.pickaxe >= reqTier || Boolean(this.player.options.devFreeMoney);
     }
-    return false;
+    return Boolean(tile.prop || tile.decor);
+  }
+
+  _makeBreakTask(tile, prefix = 'Clearing nearby') {
+    let tool = 'axe';
+    let label = `${prefix} obstacle`;
+    if (tile.tree) {
+      tool = 'axe';
+      label = tile.tree.isStump ? `${prefix} stump` : `${prefix} tree`;
+    } else if (tile.rock) {
+      tool = 'pickaxe';
+      label = `${prefix} stone`;
+    } else if (tile.prop) {
+      tool = 'axe';
+      label = `${prefix} brush`;
+    } else if (tile.decor) {
+      tool = 'axe';
+      label = `${prefix} fence`;
+    }
+    return {
+      gx: tile.gx,
+      gz: tile.gz,
+      action: 'tool',
+      tool,
+      label,
+      isPropOnly: Boolean(!tile.tree && !tile.rock && tile.prop),
+    };
+  }
+
+  _findPlayerBlockingObstacle(prefix = 'Clearing blocking') {
+    const p = this.player;
+    const r = 0.28; // slightly larger than PlayerController's 0.26 hitbox half-size
+    const checks = [
+      [p.wx, p.wz],
+      [p.wx - r, p.wz - r],
+      [p.wx + r, p.wz - r],
+      [p.wx - r, p.wz + r],
+      [p.wx + r, p.wz + r],
+    ];
+    const seen = new Set();
+
+    for (const [cx, cz] of checks) {
+      const g = this.sceneWorld.worldToGrid(cx, cz);
+      const key = `${g.gx},${g.gz}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const tile = this.world.getTile(g.gx, g.gz);
+      if (!this._canBreakTile(tile)) continue;
+
+      return this._makeBreakTask(tile, prefix);
+    }
+    return null;
   }
 
   _countNearbyBlockers(pg) {
     let count = 0;
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
-        if (dx === 0 && dz === 0) continue;
         const tile = this.world.getTile(pg.gx + dx, pg.gz + dz);
         if (this._canBreakTile(tile)) count++;
       }
@@ -405,13 +479,15 @@ export class PlayerBot {
   }
 
   _findNearbyBreakable(pg) {
+    const trapped = this._findPlayerBlockingObstacle('Clearing blocking');
+    if (trapped) return trapped;
+
     const p = this.player;
     let best = null;
     let bestScore = Infinity;
 
     for (let dz = -2; dz <= 2; dz++) {
       for (let dx = -2; dx <= 2; dx++) {
-        if (dx === 0 && dz === 0) continue;
         const tx = pg.gx + dx;
         const tz = pg.gz + dz;
         const tile = this.world.getTile(tx, tz);
@@ -421,24 +497,170 @@ export class PlayerBot {
         const dist = Math.hypot(wp.x - p.wx, wp.z - p.wz);
         if (dist > 2.45) continue; // stay within getTargetCoords(true) reach
 
-        // Prefer directly adjacent (radius 1) obstacles first, then closest distance
         const ring = Math.max(Math.abs(dx), Math.abs(dz));
         const score = ring * 10 + dist;
         if (score < bestScore) {
           bestScore = score;
-          best = {
-            gx: tx,
-            gz: tz,
-            tool: tile.tree ? 'axe' : 'pickaxe',
-            label: tile.tree ? 'Clearing nearby tree' : 'Clearing nearby rock',
-          };
+          best = this._makeBreakTask(tile, 'Clearing nearby');
         }
       }
     }
     return best;
   }
 
+  _stepSleepClearing(pg) {
+    const p = this.player;
+    if (!this._isReturningHome(pg)) {
+      this._resetSleepStuck();
+      return false;
+    }
+
+    const target = this._findNearbyBreakable(pg);
+    if (!target) {
+      let hasFalling = false;
+      for (let dz = -2; dz <= 2 && !hasFalling; dz++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const t = this.world.getTile(pg.gx + dx, pg.gz + dz);
+          if (t?.tree?.falling) {
+            hasFalling = true;
+            break;
+          }
+        }
+      }
+      if (hasFalling) {
+        this.status = 'Waiting for falling tree';
+        this.actionCooldown = 0.15;
+        return true;
+      }
+      // Keep sleepStuckTimer running so the 15s A* reroute still triggers
+      this.sleepClearingActive = false;
+      this.status = 'No breakable obstacle nearby — waiting to reroute';
+      return false;
+    }
+
+    const tier = this.systems.toolTiers[target.tool] || 1;
+    const cost = target.isPropOnly ? 1 : (TOOL_TIERS[tier]?.energyCost || 3);
+    if (!this.systems.hasEnergy(cost)) {
+      this.status = 'Stuck returning home — low energy';
+      this.actionCooldown = 0.5;
+      return true;
+    }
+
+    this.status = `${target.label} (${target.gx},${target.gz})`;
+    this.selectTool(target.tool);
+    p.hoveredTile = { gx: target.gx, gz: target.gz };
+    this.actions.performPrimaryAction(true, true);
+    this.actionCooldown = 0.08;
+    return true;
+  }
+
+  _getCabinGoalCandidates() {
+    const { gx, gz } = this.world.cabinOrigin;
+    return [
+      { gx, gz: gz + 2 },
+      { gx: gx + 1, gz: gz + 2 },
+      { gx, gz: gz + 1 },
+      { gx: gx + 2, gz: gz + 1 },
+      { gx: gx + 2, gz },
+      { gx: gx - 1, gz: gz + 1 },
+      { gx: gx - 1, gz },
+      { gx, gz: gz - 1 },
+      { gx: gx + 1, gz: gz - 1 },
+    ].filter((c) => this.world.inBounds(c.gx, c.gz));
+  }
+
+  _tryRerouteHome(pg) {
+    const p = this.player;
+    const now = performance.now();
+
+    for (const [k, exp] of this.sleepAvoidKeys.entries()) {
+      if (exp <= now) this.sleepAvoidKeys.delete(k);
+    }
+
+    if (this.lastSleepNextStep) {
+      this.sleepAvoidKeys.set(`${this.lastSleepNextStep.gx},${this.lastSleepNextStep.gz}`, now + 20000);
+    }
+
+    const stepCost = (x, z) => (this.sleepAvoidKeys.get(`${x},${z}`) > now ? 40 : 0);
+    const candidates = this._getCabinGoalCandidates();
+
+    let bestGoal = null;
+    let bestPath = null;
+    let bestScore = Infinity;
+
+    // 1. Try a fresh walkable A* route avoiding previously stuck tiles
+    for (const goal of candidates) {
+      const path = this.world.findPathAStar(
+        pg.gx,
+        pg.gz,
+        goal.gx,
+        goal.gz,
+        true,
+        this.world.size * this.world.size,
+        null,
+        stepCost
+      );
+      if (!path) continue;
+      if (path.length === 0) {
+        this._enterHouseToSleep();
+        return true;
+      }
+      const firstPenalty = this.sleepAvoidKeys.get(`${path[0].gx},${path[0].gz}`) > now ? 100 : 0;
+      const score = path.length + firstPenalty;
+      if (score < bestScore) {
+        bestScore = score;
+        bestGoal = goal;
+        bestPath = path;
+      }
+    }
+
+    if (bestPath && bestGoal) {
+      const targetWorld = this.sceneWorld.gridToWorld(bestGoal.gx, bestGoal.gz);
+      this.sleepClearingActive = false;
+      this.sleepRerouteDone = false;
+      this.sleepStuckTimer = 0;
+      this.lastSleepCheckPos = { wx: p.wx, wz: p.wz };
+      this.lastSleepNextStep = bestPath[0] ? { gx: bestPath[0].gx, gz: bestPath[0].gz } : null;
+      this.status = 'Stuck 15s — trying new A* route home';
+      this.ui.toast('Rerouting home via new A* path...');
+      p.path = bestPath;
+      p.moveTarget = {
+        wx: targetWorld.x,
+        wz: targetWorld.z,
+        gx: bestGoal.gx,
+        gz: bestGoal.gz,
+        interactOnArrive: true,
+        isBotTask: true,
+        isBotSleep: true,
+        stuckTimer: 0,
+      };
+      this.actionCooldown = 0.05;
+      return true;
+    }
+
+    // 2. Fallback: find a breakable blocker along an alternate cabin path
+    for (const goal of candidates) {
+      const blocker = this._findBlockerTask(pg, goal.gx, goal.gz, 'Clearing new path home');
+      if (blocker) {
+        this.sleepClearingActive = false;
+        this.sleepRerouteDone = false;
+        this.sleepStuckTimer = 10; // re-attempt reroute in 5s if still stuck
+        this._dispatchTask(blocker, null, pg, p, now);
+        return true;
+      }
+    }
+
+    // No path found at all — clear avoid list and keep retrying cleanly
+    this.sleepAvoidKeys.clear();
+    this.sleepRerouteDone = false;
+    this.sleepStuckTimer = 10;
+    this.status = 'Cannot find alternate path home — retrying';
+    return false;
+  }
+
   _canMoveTowardCabin(pg) {
+    if (this._findPlayerBlockingObstacle()) return false;
+
     const p = this.player;
     const cabinGx = this.world.cabinOrigin.gx;
     const cabinGz = this.world.cabinOrigin.gz + 1;
@@ -472,6 +694,10 @@ export class PlayerBot {
       return;
     }
 
+    if (p.path && p.path.length > 0) {
+      this.lastSleepNextStep = { gx: p.path[0].gx, gz: p.path[0].gz };
+    }
+
     if (!this.lastSleepCheckPos) {
       this.lastSleepCheckPos = { wx: p.wx, wz: p.wz };
       return;
@@ -491,6 +717,14 @@ export class PlayerBot {
         this.lastSleepCheckPos = { wx: p.wx, wz: p.wz };
         this.status = 'Path cleared — returning to cabin';
         this.actionCooldown = 0.05;
+        return;
+      }
+
+      // Still stuck after clearing — keep timing up to the 15s A* reroute
+      this.sleepStuckTimer += dt;
+      if (this.sleepStuckTimer >= 15 && !this.sleepRerouteDone) {
+        this.sleepRerouteDone = true;
+        this._tryRerouteHome(pg);
       }
       return;
     }
@@ -498,18 +732,35 @@ export class PlayerBot {
     if (moved >= 0.15) {
       this.lastSleepCheckPos = { wx: p.wx, wz: p.wz };
       this.sleepStuckTimer = 0;
+      this.sleepRerouteDone = false;
       return;
     }
 
     this.sleepStuckTimer += dt;
+
+    if (this.sleepStuckTimer >= 15 && !this.sleepRerouteDone) {
+      this.sleepRerouteDone = true;
+      this._tryRerouteHome(pg);
+      return;
+    }
+
     if (this.sleepStuckTimer >= 10) {
-      this.sleepClearingActive = true;
-      this.sleepClearAnchor = { wx: p.wx, wz: p.wz };
-      this.sleepClearBlockerCount = this._countNearbyBlockers(pg);
-      p.path = [];
-      p.moveTarget = null;
-      this.sceneWorld.setWalkMarker(0, 0, false);
-      this.status = 'Stuck returning home — clearing nearby trees/rocks';
+      if (this._findNearbyBreakable(pg)) {
+        this.sleepClearingActive = true;
+        this.sleepClearAnchor = { wx: p.wx, wz: p.wz };
+        this.sleepClearBlockerCount = this._countNearbyBlockers(pg);
+        p.path = [];
+        p.moveTarget = null;
+        this.sceneWorld.setWalkMarker(0, 0, false);
+        this.status = 'Stuck returning home (10s) — clearing nearby obstacles';
+      } else {
+        this.status = `Stuck returning home (${Math.floor(this.sleepStuckTimer)}s) — waiting to reroute`;
+      }
+      return;
+    }
+
+    if (this.sleepStuckTimer >= 3) {
+      this.status = `Stuck returning home (${Math.floor(this.sleepStuckTimer)}s) — checking path`;
     }
   }
 
@@ -812,7 +1063,13 @@ export class PlayerBot {
     }
 
     if (cfg.chopTrees && tile.tree) {
-      return { gx: tile.gx, gz: tile.gz, action: 'tool', tool: 'axe', label: 'Chopping tree' };
+      return {
+        gx: tile.gx,
+        gz: tile.gz,
+        action: 'tool',
+        tool: 'axe',
+        label: tile.tree.isStump ? 'Clearing stump' : 'Chopping tree',
+      };
     }
     if (cfg.mineRocks && tile.rock) {
       const reqTier = ROCK_TYPES[tile.rock.type].minTier;
@@ -971,43 +1228,8 @@ export class PlayerBot {
 
     if (this.sleepClearingActive) {
       const pg = p.getGridPos();
-      if (!this._isReturningHome(pg)) {
-        this._resetSleepStuck();
-      } else {
-        const target = this._findNearbyBreakable(pg);
-        if (!target) {
-          // Wait briefly if a tree is mid-fall; otherwise stop clearing so normal routing retries
-          let hasFalling = false;
-          for (let dz = -2; dz <= 2 && !hasFalling; dz++) {
-            for (let dx = -2; dx <= 2; dx++) {
-              const t = this.world.getTile(pg.gx + dx, pg.gz + dz);
-              if (t?.tree?.falling) {
-                hasFalling = true;
-                break;
-              }
-            }
-          }
-          if (hasFalling) {
-            this.status = 'Waiting for falling tree';
-            this.actionCooldown = 0.15;
-            return;
-          }
-          this._resetSleepStuck();
-        } else {
-          const tier = this.systems.toolTiers[target.tool] || 1;
-          const cost = TOOL_TIERS[tier]?.energyCost || 3;
-          if (!this.systems.hasEnergy(cost)) {
-            this.status = 'Stuck returning home — low energy';
-            this.actionCooldown = 0.5;
-            return;
-          }
-          this.status = `${target.label} (${target.gx},${target.gz})`;
-          this.selectTool(target.tool);
-          p.hoveredTile = { gx: target.gx, gz: target.gz };
-          this.actions.performPrimaryAction(true, true);
-          this.actionCooldown = 0.08;
-          return;
-        }
+      if (this._stepSleepClearing(pg)) {
+        return;
       }
     }
 
