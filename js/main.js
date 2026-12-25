@@ -958,8 +958,10 @@ function handleSleep(fainted = false) {
       `Good morning! ${res.planted} planted • ${res.watered} watered • ${res.grown} grew • ${res.mature} newly ripe (${res.totalMature} ready).`,
       'good'
     );
-  } else {
+  } else if (res.savedOk) {
     ui.toast(`Morning of ${res.season.name} Day ${systems.day}. Saved to Slot ${worldState.activeSlot + 1}.`, 'good');
+  } else {
+    ui.toast(`Morning of ${res.season.name} Day ${systems.day} — Save failed (storage full).`, 'warn');
   }
 }
 

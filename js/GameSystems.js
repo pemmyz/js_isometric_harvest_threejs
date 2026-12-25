@@ -200,8 +200,8 @@ export class GameSystems {
     const isRaining = this.rollDailyWeather(season);
     const rainWatered = isRaining ? this.world.waterAllFarmTiles() : 0;
 
-    this.world.saveToStorage(this.exportState());
-    return { seasonChanged, season, planted, watered, grown, mature, totalMature, isRaining, rainWatered };
+    const savedOk = this.world.saveToStorage(this.exportState(), this.world.activeSlot);
+    return { seasonChanged, season, planted, watered, grown, mature, totalMature, isRaining, rainWatered, savedOk };
   }
 
   hasEnergy(amount) {

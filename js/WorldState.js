@@ -12,6 +12,60 @@ import {
 export const SAVE_SLOTS_COUNT = 5;
 const LEGACY_SAVE_KEY = 'forest_furrows_save_v1';
 
+const V3_TREE_TO_CHAR = {
+  small: 's',
+  birch: 'b',
+  pine: 'p',
+  oak: 'o',
+  ancient: 'a',
+  golden: 'g',
+};
+const V3_CHAR_TO_TREE = Object.fromEntries(
+  Object.entries(V3_TREE_TO_CHAR).map(([k, v]) => [v, k])
+);
+
+const V3_ROCK_TO_CHAR = {
+  small: 'k',
+  medium: 'm',
+  boulder: 'd',
+  mineral: 'n',
+};
+const V3_CHAR_TO_ROCK = Object.fromEntries(
+  Object.entries(V3_ROCK_TO_CHAR).map(([k, v]) => [v, k])
+);
+
+const V3_PROP_TO_CHAR = {
+  grass: ['q', 'r', 't'],
+  flower: ['f', 'y', 'z'],
+  bush: ['u', 'i', 'j'],
+};
+const V3_CHAR_TO_PROP = {
+  q: { kind: 'grass', variant: 0 },
+  r: { kind: 'grass', variant: 1 },
+  t: { kind: 'grass', variant: 2 },
+  f: { kind: 'flower', variant: 0 },
+  y: { kind: 'flower', variant: 1 },
+  z: { kind: 'flower', variant: 2 },
+  u: { kind: 'bush', variant: 0 },
+  i: { kind: 'bush', variant: 1 },
+  j: { kind: 'bush', variant: 2 },
+};
+
+const V3_EMPTY_RUN_CHARS = {
+  [TILE_STATE.UNTOUCHED]: '.',
+  [TILE_STATE.CLEARED]: 'c',
+  [TILE_STATE.HOED]: 'h',
+  [TILE_STATE.WATERED]: 'w',
+  [TILE_STATE.HARVESTED]: 'v',
+};
+const V3_CHAR_TO_EMPTY_STATE = {
+  '.': TILE_STATE.UNTOUCHED,
+  c: TILE_STATE.CLEARED,
+  h: TILE_STATE.HOED,
+  w: TILE_STATE.WATERED,
+  v: TILE_STATE.HARVESTED,
+};
+
 export class WorldState {
   constructor(size = WORLD_SIZE) {
     this.tiles = [];
@@ -695,6 +749,193 @@ export class WorldState {
     };
   }
 
+  _encodeTilesV3() {
+    let stream = '';
+    const extra = [];
+    let runChar = '';
+    let runCount = 0;
+
+    const flushRun = () => {
+      if (runCount <= 0) return;
+      stream += runCount === 1 ? runChar : `${runChar}${runCount}`;
+      runChar = '';
+      runCount = 0;
+    };
+
+    for (let i = 0; i < this.tiles.length; i++) {
+      const t = this.tiles[i];
+      const hasFlag = t.isPond || t.isPondBank || t.isCabin || t.isShippingBin;
+      const hasObj = t.tree || t.rock || t.crop || t.prop || t.decor;
+
+      if (!hasFlag && !hasObj) {
+        const ch = V3_EMPTY_RUN_CHARS[t.state];
+        if (ch) {
+          if (ch === runChar) {
+            runCount++;
+          } else {
+            flushRun();
+            runChar = ch;
+            runCount = 1;
+          }
+          continue;
+        }
+      }
+
+      flushRun();
+
+      if (hasFlag && !hasObj) {
+        if (t.isPond && t.state === TILE_STATE.UNTOUCHED) { stream += 'P'; continue; }
+        if (t.isPondBank && t.state === TILE_STATE.UNTOUCHED) { stream += 'B'; continue; }
+        if (t.isCabin && t.state === TILE_STATE.CLEARED) { stream += 'C'; continue; }
+        if (t.isShippingBin && t.state === TILE_STATE.CLEARED) { stream += 'S'; continue; }
+      }
+
+      if (!hasFlag && t.state === TILE_STATE.UNTOUCHED) {
+        if (t.tree && !t.rock && !t.crop && !t.prop && !t.decor) {
+          const def = TREE_TYPES[t.tree.type];
+          const ch = V3_TREE_TO_CHAR[t.tree.type];
+          if (
+            ch &&
+            def &&
+            !t.tree.isStump &&
+            !t.tree.targetType &&
+            !t.tree.saplingDays &&
+            t.tree.hp === def.hp
+          ) {
+            stream += ch;
+            continue;
+          }
+        } else if (t.rock && !t.tree && !t.crop && !t.prop && !t.decor) {
+          const def = ROCK_TYPES[t.rock.type];
+          const ch = V3_ROCK_TO_CHAR[t.rock.type];
+          if (ch && def && t.rock.hp === def.hp) {
+            stream += ch;
+            continue;
+          }
+        } else if (t.prop && !t.tree && !t.rock && !t.crop && !t.decor) {
+          const chars = V3_PROP_TO_CHAR[t.prop.kind];
+          const ch = chars ? chars[t.prop.variant] : null;
+          if (ch) {
+            stream += ch;
+            continue;
+          }
+        }
+      }
+
+      stream += 'x';
+      extra.push(this._packTile(t));
+    }
+
+    flushRun();
+    return { stream, extra };
+  }
+
+  _decodeTilesV3(stream, extra, size) {
+    const total = size * size;
+    const tiles = new Array(total);
+    const extraArr = Array.isArray(extra) ? extra : [];
+    let extraIdx = 0;
+    let tileIdx = 0;
+    let pos = 0;
+    const len = stream.length;
+
+    const makeBase = (gx, gz, state) => ({
+      gx,
+      gz,
+      state,
+      isPond: false,
+      isPondBank: false,
+      isCabin: false,
+      isShippingBin: false,
+      tree: null,
+      rock: null,
+      crop: null,
+      prop: null,
+      decor: null,
+    });
+
+    while (pos < len && tileIdx < total) {
+      const ch = stream[pos++];
+
+      const emptyState = V3_CHAR_TO_EMPTY_STATE[ch];
+      if (emptyState !== undefined) {
+        let count = 0;
+        while (pos < len) {
+          const code = stream.charCodeAt(pos);
+          if (code < 48 || code > 57) break;
+          count = count * 10 + (code - 48);
+          pos++;
+        }
+        if (count === 0) count = 1;
+        for (let k = 0; k < count && tileIdx < total; k++, tileIdx++) {
+          tiles[tileIdx] = makeBase(tileIdx % size, Math.floor(tileIdx / size), emptyState);
+        }
+        continue;
+      }
+
+      const gx = tileIdx % size;
+      const gz = Math.floor(tileIdx / size);
+
+      if (ch === 'P') {
+        const t = makeBase(gx, gz, TILE_STATE.UNTOUCHED);
+        t.isPond = true;
+        tiles[tileIdx++] = t;
+      } else if (ch === 'B') {
+        const t = makeBase(gx, gz, TILE_STATE.UNTOUCHED);
+        t.isPondBank = true;
+        tiles[tileIdx++] = t;
+      } else if (ch === 'C') {
+        const t = makeBase(gx, gz, TILE_STATE.CLEARED);
+        t.isCabin = true;
+        tiles[tileIdx++] = t;
+      } else if (ch === 'S') {
+        const t = makeBase(gx, gz, TILE_STATE.CLEARED);
+        t.isShippingBin = true;
+        tiles[tileIdx++] = t;
+      } else if (V3_CHAR_TO_TREE[ch]) {
+        const type = V3_CHAR_TO_TREE[ch];
+        const def = TREE_TYPES[type];
+        const t = makeBase(gx, gz, TILE_STATE.UNTOUCHED);
+        t.tree = {
+          type,
+          hp: def.hp,
+          maxHp: def.hp,
+          isStump: false,
+          stumpHp: Math.max(2, Math.ceil(def.hp * 0.4)),
+          hitFlash: 0,
+          falling: false,
+          fallAngle: 0,
+          fallDir: 1,
+        };
+        tiles[tileIdx++] = t;
+      } else if (V3_CHAR_TO_ROCK[ch]) {
+        const type = V3_CHAR_TO_ROCK[ch];
+        const def = ROCK_TYPES[type];
+        const t = makeBase(gx, gz, TILE_STATE.UNTOUCHED);
+        t.rock = {
+          type,
+          hp: def.hp,
+          maxHp: def.hp,
+          hitFlash: 0,
+        };
+        tiles[tileIdx++] = t;
+      } else if (V3_CHAR_TO_PROP[ch]) {
+        const prop = V3_CHAR_TO_PROP[ch];
+        const t = makeBase(gx, gz, TILE_STATE.UNTOUCHED);
+        t.prop = { kind: prop.kind, variant: prop.variant };
+        tiles[tileIdx++] = t;
+      } else if (ch === 'x') {
+        const entry = extraArr[extraIdx++];
+        if (!Array.isArray(entry)) return null;
+        tiles[tileIdx++] = this._unpackTile(entry, gx, gz);
+      } else {
+        return null;
+      }
+    }
+
+    return tileIdx === total ? tiles : null;
+  }
+
   exportTile(tile) {
     return {
       gx: tile.gx,
@@ -821,14 +1062,19 @@ export class WorldState {
   }
 
   saveToStorage(gameState, slotIdx = this.activeSlot) {
-    this.activeSlot = slotIdx;
+    if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= SAVE_SLOTS_COUNT) {
+      return false;
+    }
+
     const slotKey = WorldState.slotKey(slotIdx);
     const metaKey = WorldState.metaKey(slotIdx);
 
+    const { stream, extra } = this._encodeTilesV3();
     const payload = {
-      version: 2,
+      version: 3,
       size: this.size,
-      tiles: this.tiles.map((t) => this._packTile(t)),
+      stream,
+      extra,
       droppedItems: this.droppedItems,
       gameState,
     };
@@ -846,24 +1092,19 @@ export class WorldState {
     const serializedPayload = JSON.stringify(payload);
     const serializedMeta = JSON.stringify(meta);
 
-    // Keep previous slot data in memory in case the replacement write still fails
+    // Keep previous data for ONLY this slot so a failed write can roll back cleanly
     const prevPayload = localStorage.getItem(slotKey);
     const prevMeta = localStorage.getItem(metaKey);
 
     try {
-      // Remove the old save on the chosen slot first so overwriting doesn't require 2× quota
+      // Remove only this slot's previous save first so overwriting doesn't need 2x quota
       localStorage.removeItem(slotKey);
       localStorage.removeItem(metaKey);
-      // Clean up migrated legacy key if slot 0 already exists
-      if (localStorage.getItem(WorldState.slotKey(0))) {
-        localStorage.removeItem(LEGACY_SAVE_KEY);
-      }
 
       localStorage.setItem(slotKey, serializedPayload);
       localStorage.setItem(metaKey, serializedMeta);
       return true;
     } catch (err) {
-      // Restore the previous save on this slot if total quota across all slots is still exceeded
       try {
         localStorage.removeItem(slotKey);
         localStorage.removeItem(metaKey);
@@ -872,30 +1113,48 @@ export class WorldState {
       } catch {
         // Ignore rollback errors
       }
-      console.warn('Failed to save world to localStorage:', err);
+      console.warn(
+        `Failed to save slot ${slotIdx + 1} (${serializedPayload.length} chars) to localStorage:`,
+        err
+      );
       return false;
     }
   }
 
   loadFromStorage(slotIdx = this.activeSlot) {
+    if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= SAVE_SLOTS_COUNT) {
+      return null;
+    }
     this.activeSlot = slotIdx;
     const raw = localStorage.getItem(WorldState.slotKey(slotIdx));
     if (!raw) return null;
     try {
       const data = JSON.parse(raw);
-      if (!data || !Array.isArray(data.tiles)) return null;
-      const savedSize = Number.isInteger(data.size)
-        ? data.size
-        : Math.round(Math.sqrt(data.tiles.length));
-      if (savedSize < BASE_WORLD_SIZE || savedSize * savedSize !== data.tiles.length) {
-        return null;
+      if (!data) return null;
+
+      let loadedTiles = null;
+      let savedSize = BASE_WORLD_SIZE;
+
+      if (data.version === 3 && typeof data.stream === 'string') {
+        savedSize = data.size;
+        if (!Number.isInteger(savedSize) || savedSize < BASE_WORLD_SIZE) return null;
+        loadedTiles = this._decodeTilesV3(data.stream, data.extra, savedSize);
+      } else if (Array.isArray(data.tiles)) {
+        savedSize = Number.isInteger(data.size)
+          ? data.size
+          : Math.round(Math.sqrt(data.tiles.length));
+        if (savedSize < BASE_WORLD_SIZE || savedSize * savedSize !== data.tiles.length) {
+          return null;
+        }
+        loadedTiles = data.tiles.map((entry, idx) =>
+          this._unpackTile(entry, idx % savedSize, Math.floor(idx / savedSize))
+        );
       }
 
-      this.setSize(savedSize);
-      this.tiles = data.tiles.map((entry, idx) =>
-        this._unpackTile(entry, idx % this.size, Math.floor(idx / this.size))
-      );
+      if (!loadedTiles) return null;
 
+      this.setSize(savedSize);
+      this.tiles = loadedTiles;
       this.droppedItems = data.droppedItems || [];
       this.nextUid = this.droppedItems.reduce((m, d) => Math.max(m, d.uid + 1), 1);
       return data.gameState || null;
