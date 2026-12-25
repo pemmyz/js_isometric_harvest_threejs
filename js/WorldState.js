@@ -822,6 +822,9 @@ export class WorldState {
 
   saveToStorage(gameState, slotIdx = this.activeSlot) {
     this.activeSlot = slotIdx;
+    const slotKey = WorldState.slotKey(slotIdx);
+    const metaKey = WorldState.metaKey(slotIdx);
+
     const payload = {
       version: 2,
       size: this.size,
@@ -840,11 +843,35 @@ export class WorldState {
       level: gameState.level ?? 1,
     };
 
+    const serializedPayload = JSON.stringify(payload);
+    const serializedMeta = JSON.stringify(meta);
+
+    // Keep previous slot data in memory in case the replacement write still fails
+    const prevPayload = localStorage.getItem(slotKey);
+    const prevMeta = localStorage.getItem(metaKey);
+
     try {
-      localStorage.setItem(WorldState.slotKey(slotIdx), JSON.stringify(payload));
-      localStorage.setItem(WorldState.metaKey(slotIdx), JSON.stringify(meta));
+      // Remove the old save on the chosen slot first so overwriting doesn't require 2× quota
+      localStorage.removeItem(slotKey);
+      localStorage.removeItem(metaKey);
+      // Clean up migrated legacy key if slot 0 already exists
+      if (localStorage.getItem(WorldState.slotKey(0))) {
+        localStorage.removeItem(LEGACY_SAVE_KEY);
+      }
+
+      localStorage.setItem(slotKey, serializedPayload);
+      localStorage.setItem(metaKey, serializedMeta);
       return true;
     } catch (err) {
+      // Restore the previous save on this slot if total quota across all slots is still exceeded
+      try {
+        localStorage.removeItem(slotKey);
+        localStorage.removeItem(metaKey);
+        if (prevPayload !== null) localStorage.setItem(slotKey, prevPayload);
+        if (prevMeta !== null) localStorage.setItem(metaKey, prevMeta);
+      } catch {
+        // Ignore rollback errors
+      }
       console.warn('Failed to save world to localStorage:', err);
       return false;
     }
