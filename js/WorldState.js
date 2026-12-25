@@ -5,6 +5,7 @@ import {
   CROPS,
   ROCK_TYPES,
   TILE_STATE,
+  TOTAL_BAG_SLOTS,
   TREE_TYPES,
   WORLD_SIZE,
 } from './Config.js';
@@ -12,6 +13,8 @@ import {
 export const SAVE_SLOTS_COUNT = 5;
 const LEGACY_SAVE_KEY = 'forest_furrows_save_v1';
 const GZIP_PREFIX = 'gz1:';
+const GZIP2_PREFIX = 'gz2:';
+let activeMigrationPromise = null;
 
 const V3_TREE_TO_CHAR = {
   small: 's',
@@ -79,6 +82,81 @@ const V3_CROP_TO_CODE = {
 };
 const V3_CODE_TO_CROP = Object.fromEntries(
   Object.entries(V3_CROP_TO_CODE).map(([k, v]) => [v, k])
+);
+
+const V3_TREE_TO_CODE = {
+  small: 1,
+  birch: 2,
+  pine: 3,
+  oak: 4,
+  ancient: 5,
+  golden: 6,
+};
+const V3_CODE_TO_TREE = Object.fromEntries(
+  Object.entries(V3_TREE_TO_CODE).map(([k, v]) => [v, k])
+);
+
+const V3_ROCK_TO_CODE = {
+  small: 0,
+  medium: 1,
+  boulder: 2,
+  mineral: 3,
+};
+const V3_CODE_TO_ROCK = Object.fromEntries(
+  Object.entries(V3_ROCK_TO_CODE).map(([k, v]) => [v, k])
+);
+
+const V3_PROP_KIND_TO_CODE = {
+  grass: 0,
+  flower: 1,
+  bush: 2,
+};
+const V3_CODE_TO_PROP_KIND = Object.fromEntries(
+  Object.entries(V3_PROP_KIND_TO_CODE).map(([k, v]) => [v, k])
+);
+
+const V3_DECOR_TO_CODE = {
+  fence: 1,
+  lantern: 2,
+};
+const V3_CODE_TO_DECOR = Object.fromEntries(
+  Object.entries(V3_DECOR_TO_CODE).map(([k, v]) => [v, k])
+);
+
+const V3_ITEM_TO_CODE = {
+  axe: 0,
+  pickaxe: 1,
+  hoe: 2,
+  watering_can: 3,
+  wood: 4,
+  hardwood: 5,
+  amber_resin: 6,
+  stone: 7,
+  ore_chunk: 8,
+  sapling_oak: 9,
+  sapling_pine: 10,
+  ration: 11,
+  decor_lantern: 12,
+  decor_fence: 13,
+  seed_turnip: 14,
+  seed_carrot: 15,
+  seed_potato: 16,
+  seed_strawberry: 17,
+  seed_tomato: 18,
+  seed_corn: 19,
+  seed_cabbage: 20,
+  seed_pumpkin: 21,
+  turnip: 22,
+  carrot: 23,
+  potato: 24,
+  strawberry: 25,
+  tomato: 26,
+  corn: 27,
+  cabbage: 28,
+  pumpkin: 29,
+};
+const V3_CODE_TO_ITEM = Object.fromEntries(
+  Object.entries(V3_ITEM_TO_CODE).map(([k, v]) => [v, k])
 );
 
 export class WorldState {
@@ -765,6 +843,10 @@ export class WorldState {
     };
   }
 
+  /* ========================================================================
+     Compact v3/v4 Storage Packers / Unpackers (Local Save Only)
+     ======================================================================== */
+
   _packCropCompact(crop) {
     const stage = crop.stage || 0;
     const code = Object.prototype.hasOwnProperty.call(V3_CROP_TO_CODE, crop.cropId)
@@ -778,7 +860,6 @@ export class WorldState {
       crop.daysPlanted || 0,
       crop.wateredDays || 0,
       crop.outOfSeasonExtra || 0,
-      crop.cropUid || 0,
       crop.sproutTimer ? Math.round(crop.sproutTimer * 100) / 100 : 0,
     ];
 
@@ -792,11 +873,13 @@ export class WorldState {
     return arr;
   }
 
-  _unpackCropCompact(raw) {
+  _unpackCropCompact(raw, isV4 = false) {
     if (!Array.isArray(raw)) return { ...raw };
     const stage = raw[1] || 0;
     const cropId = typeof raw[0] === 'number' ? (V3_CODE_TO_CROP[raw[0]] ?? 'turnip') : raw[0];
-    const crop = {
+    const sproutIdx = isV4 ? 7 : 8;
+    const grownIdx = isV4 ? 8 : 9;
+    return {
       cropId,
       stage,
       progressDays: raw[2] || 0,
@@ -804,11 +887,238 @@ export class WorldState {
       daysPlanted: raw[4] || 0,
       wateredDays: raw[5] || 0,
       outOfSeasonExtra: raw[6] || 0,
-      sproutTimer: raw[8] || 0,
-      fullyGrown: raw[9] !== undefined ? Boolean(raw[9]) : stage >= 4,
+      sproutTimer: raw[sproutIdx] || 0,
+      fullyGrown: raw[grownIdx] !== undefined ? Boolean(raw[grownIdx]) : stage >= 4,
     };
-    if (raw[7]) crop.cropUid = raw[7];
-    return crop;
+  }
+
+  _packTreeCompact(tree) {
+    const def = TREE_TYPES[tree.type];
+    const typeCode = Object.prototype.hasOwnProperty.call(V3_TREE_TO_CODE, tree.type)
+      ? V3_TREE_TO_CODE[tree.type]
+      : tree.type;
+    const defHp = def?.hp ?? 5;
+    const defStumpHp = Math.max(2, Math.ceil(defHp * 0.4));
+    const targetCode = tree.targetType
+      ? (Object.prototype.hasOwnProperty.call(V3_TREE_TO_CODE, tree.targetType)
+          ? V3_TREE_TO_CODE[tree.targetType]
+          : tree.targetType)
+      : 0;
+    const arr = [
+      typeCode,
+      Number.isFinite(tree.hp) ? tree.hp : defHp,
+      tree.isStump ? 1 : 0,
+      Number.isFinite(tree.stumpHp) && tree.stumpHp !== defStumpHp ? tree.stumpHp : 0,
+      targetCode,
+      tree.saplingDays || 0,
+    ];
+    // Keep at least [typeCode, hp] so hp === 0 is preserved explicitly
+    while (arr.length > 2 && arr[arr.length - 1] === 0) {
+      arr.pop();
+    }
+    return arr;
+  }
+
+  _unpackTreeCompact(raw) {
+    if (!Array.isArray(raw)) {
+      const maxHp = TREE_TYPES[raw.t]?.hp ?? 5;
+      return {
+        type: raw.t,
+        hp: Number.isFinite(raw.h) ? raw.h : maxHp,
+        maxHp,
+        isStump: !!raw.s,
+        stumpHp: Number.isFinite(raw.sh) ? raw.sh : Math.max(2, Math.ceil(maxHp * 0.4)),
+        targetType: raw.tt || undefined,
+        saplingDays: raw.sd || 0,
+        hitFlash: 0,
+        falling: false,
+        fallAngle: 0,
+        fallDir: 1,
+      };
+    }
+    const type = typeof raw[0] === 'number' ? (V3_CODE_TO_TREE[raw[0]] ?? 'pine') : raw[0];
+    const maxHp = TREE_TYPES[type]?.hp ?? 5;
+    const defStumpHp = Math.max(2, Math.ceil(maxHp * 0.4));
+    const targetType = raw[4]
+      ? (typeof raw[4] === 'number' ? V3_CODE_TO_TREE[raw[4]] : raw[4])
+      : undefined;
+    return {
+      type,
+      hp: Number.isFinite(raw[1]) ? raw[1] : maxHp,
+      maxHp,
+      isStump: Boolean(raw[2]),
+      stumpHp: raw[3] ? raw[3] : defStumpHp,
+      targetType,
+      saplingDays: raw[5] || 0,
+      hitFlash: 0,
+      falling: false,
+      fallAngle: 0,
+      fallDir: 1,
+    };
+  }
+
+  _packRockCompact(rock) {
+    const def = ROCK_TYPES[rock.type];
+    const typeCode = Object.prototype.hasOwnProperty.call(V3_ROCK_TO_CODE, rock.type)
+      ? V3_ROCK_TO_CODE[rock.type]
+      : rock.type;
+    return Number.isFinite(rock.hp) && def && rock.hp !== def.hp
+      ? [typeCode, rock.hp]
+      : [typeCode];
+  }
+
+  _unpackRockCompact(raw) {
+    if (!Array.isArray(raw)) {
+      const maxHp = ROCK_TYPES[raw.t]?.hp ?? 2;
+      return {
+        type: raw.t,
+        hp: Number.isFinite(raw.h) ? raw.h : maxHp,
+        maxHp,
+        hitFlash: 0,
+      };
+    }
+    const type = typeof raw[0] === 'number' ? (V3_CODE_TO_ROCK[raw[0]] ?? 'small') : raw[0];
+    const maxHp = ROCK_TYPES[type]?.hp ?? 2;
+    return {
+      type,
+      hp: Number.isFinite(raw[1]) ? raw[1] : maxHp,
+      maxHp,
+      hitFlash: 0,
+    };
+  }
+
+  _packPropCompact(prop) {
+    const code = Object.prototype.hasOwnProperty.call(V3_PROP_KIND_TO_CODE, prop.kind)
+      ? V3_PROP_KIND_TO_CODE[prop.kind]
+      : prop.kind;
+    return prop.variant ? [code, prop.variant] : [code];
+  }
+
+  _unpackPropCompact(raw) {
+    if (!Array.isArray(raw)) return { ...raw };
+    const kind = typeof raw[0] === 'number' ? (V3_CODE_TO_PROP_KIND[raw[0]] ?? 'grass') : raw[0];
+    return { kind, variant: raw[1] || 0 };
+  }
+
+  _packDecorCompact(decor) {
+    const keys = Object.keys(decor);
+    if (keys.length === 1 && Object.prototype.hasOwnProperty.call(V3_DECOR_TO_CODE, decor.kind)) {
+      return V3_DECOR_TO_CODE[decor.kind];
+    }
+    return { ...decor };
+  }
+
+  _unpackDecorCompact(raw) {
+    if (typeof raw === 'number') {
+      return { kind: V3_CODE_TO_DECOR[raw] ?? 'fence' };
+    }
+    return { ...raw };
+  }
+
+  _packDroppedItemsCompact(items) {
+    if (!Array.isArray(items) || items.length === 0) return [];
+    return items.map((d) => {
+      const code = Object.prototype.hasOwnProperty.call(V3_ITEM_TO_CODE, d.itemId)
+        ? V3_ITEM_TO_CODE[d.itemId]
+        : d.itemId;
+      return [
+        code,
+        d.qty || 1,
+        Math.round(d.gx * 100) / 100,
+        Math.round(d.gz * 100) / 100,
+      ];
+    });
+  }
+
+  _unpackDroppedItemsCompact(rawItems) {
+    if (!Array.isArray(rawItems)) return [];
+    return rawItems.map((raw) => {
+      if (!Array.isArray(raw)) return { ...raw };
+      const itemId = typeof raw[0] === 'number' ? (V3_CODE_TO_ITEM[raw[0]] ?? 'wood') : raw[0];
+      return {
+        uid: 0,
+        itemId,
+        qty: raw[1] || 1,
+        gx: raw[2] || 0,
+        gz: raw[3] || 0,
+        bobPhase: Math.random() * Math.PI * 2,
+      };
+    });
+  }
+
+  _packGameStateCompact(gs) {
+    if (!gs) return null;
+    const tt = gs.toolTiers || {};
+    const compactSlots = [];
+    if (Array.isArray(gs.slots)) {
+      for (let i = 0; i < gs.slots.length; i++) {
+        const s = gs.slots[i];
+        if (!s) continue;
+        const code = Object.prototype.hasOwnProperty.call(V3_ITEM_TO_CODE, s.itemId)
+          ? V3_ITEM_TO_CODE[s.itemId]
+          : s.itemId;
+        compactSlots.push(s.qty === 1 ? [i, code] : [i, code, s.qty]);
+      }
+    }
+    return [
+      Math.round((gs.hp ?? 100) * 100) / 100,
+      gs.maxHp ?? 100,
+      Math.round((gs.energy ?? 100) * 100) / 100,
+      gs.maxEnergy ?? 100,
+      gs.gold ?? 150,
+      gs.xp ?? 0,
+      gs.level ?? 1,
+      gs.day ?? 1,
+      gs.seasonIdx ?? 0,
+      Math.round((gs.minutesOfDay ?? 360) * 100) / 100,
+      Math.round((gs.playtimeSeconds ?? 0) * 100) / 100,
+      gs.totalDaysPassed ?? 0,
+      gs.isRaining ? 1 : 0,
+      gs.selectedQuickIdx ?? 0,
+      [tt.axe || 1, tt.pickaxe || 1, tt.hoe || 1, tt.watering_can || 1],
+      gs.waterLevel ?? 0,
+      compactSlots,
+      gs.backpackLevel ?? 5,
+    ];
+  }
+
+  _unpackGameStateCompact(raw) {
+    if (!raw || !Array.isArray(raw)) return raw || null;
+    const tt = Array.isArray(raw[14]) ? raw[14] : [];
+    const rawSlots = Array.isArray(raw[16]) ? raw[16] : [];
+    const maxIdx = rawSlots.reduce((m, e) => (Array.isArray(e) && e[0] > m ? e[0] : m), -1);
+    const slots = new Array(Math.max(TOTAL_BAG_SLOTS, maxIdx + 1)).fill(null);
+    for (const entry of rawSlots) {
+      if (!Array.isArray(entry)) continue;
+      const idx = entry[0];
+      const itemId = typeof entry[1] === 'number' ? (V3_CODE_TO_ITEM[entry[1]] ?? 'wood') : entry[1];
+      slots[idx] = { itemId, qty: entry[2] ?? 1 };
+    }
+    return {
+      hp: raw[0] ?? 100,
+      maxHp: raw[1] ?? 100,
+      energy: raw[2] ?? 100,
+      maxEnergy: raw[3] ?? 100,
+      gold: raw[4] ?? 150,
+      xp: raw[5] ?? 0,
+      level: raw[6] ?? 1,
+      day: raw[7] ?? 1,
+      seasonIdx: raw[8] ?? 0,
+      minutesOfDay: raw[9] ?? 360,
+      playtimeSeconds: raw[10] ?? 0,
+      totalDaysPassed: raw[11] ?? 0,
+      isRaining: Boolean(raw[12]),
+      backpackLevel: raw[17] ?? 5,
+      slots,
+      selectedQuickIdx: raw[13] ?? 0,
+      toolTiers: {
+        axe: tt[0] || 1,
+        pickaxe: tt[1] || 1,
+        hoe: tt[2] || 1,
+        watering_can: tt[3] || 1,
+      },
+      waterLevel: raw[15] ?? 0,
+    };
   }
 
   _encodeTilesV3() {
@@ -884,10 +1194,23 @@ export class WorldState {
         }
       }
 
-      const packed = this._packTile(t);
-      if (t.crop && packed[4]) {
-        packed[4] = this._packCropCompact(t.crop);
+      const packed = [t.state];
+      if (t.isPond) packed.push('P');
+      else if (t.isPondBank) packed.push('B');
+      else if (t.isCabin) packed.push('C');
+      else if (t.isShippingBin) packed.push('S');
+      else packed.push(0);
+
+      packed.push(t.tree ? this._packTreeCompact(t.tree) : 0);
+      packed.push(t.rock ? this._packRockCompact(t.rock) : 0);
+      packed.push(t.crop ? this._packCropCompact(t.crop) : 0);
+      packed.push(t.prop ? this._packPropCompact(t.prop) : 0);
+      packed.push(t.decor ? this._packDecorCompact(t.decor) : 0);
+
+      while (packed.length > 1 && packed[packed.length - 1] === 0) {
+        packed.pop();
       }
+
       stream += 'x';
       extra.push(packed);
     }
@@ -896,7 +1219,7 @@ export class WorldState {
     return { stream, extra };
   }
 
-  _decodeTilesV3(stream, extra, size) {
+  _decodeTilesV3(stream, extra, size, isV4 = false) {
     const total = size * size;
     const tiles = new Array(total);
     const extraArr = Array.isArray(extra) ? extra : [];
@@ -993,11 +1316,18 @@ export class WorldState {
       } else if (ch === 'x') {
         const entry = extraArr[extraIdx++];
         if (!Array.isArray(entry)) return null;
-        const unpacked = this._unpackTile(entry, gx, gz);
-        if (unpacked.crop) {
-          unpacked.crop = this._unpackCropCompact(unpacked.crop);
-        }
-        tiles[tileIdx++] = unpacked;
+        const t = makeBase(gx, gz, entry[0]);
+        const flag = entry[1] || 0;
+        if (flag === 'P') t.isPond = true;
+        else if (flag === 'B') t.isPondBank = true;
+        else if (flag === 'C') t.isCabin = true;
+        else if (flag === 'S') t.isShippingBin = true;
+        if (entry[2]) t.tree = this._unpackTreeCompact(entry[2]);
+        if (entry[3]) t.rock = this._unpackRockCompact(entry[3]);
+        if (entry[4]) t.crop = this._unpackCropCompact(entry[4], isV4);
+        if (entry[5]) t.prop = this._unpackPropCompact(entry[5]);
+        if (entry[6]) t.decor = this._unpackDecorCompact(entry[6]);
+        tiles[tileIdx++] = t;
       } else {
         return null;
       }
@@ -1061,9 +1391,12 @@ export class WorldState {
   }
 
   static getSlotSummary(slotIdx) {
-    if (slotIdx === 0 && !localStorage.getItem(WorldState.slotKey(0))) {
+    if (slotIdx === 0) {
+      const hasSlot0 = Boolean(localStorage.getItem(WorldState.slotKey(0)));
       const legacy = localStorage.getItem(LEGACY_SAVE_KEY);
-      if (legacy) {
+      if (hasSlot0 && legacy) {
+        localStorage.removeItem(LEGACY_SAVE_KEY);
+      } else if (!hasSlot0 && legacy) {
         try {
           const parsed = JSON.parse(legacy);
           const gs = parsed?.gameState || {};
@@ -1096,7 +1429,7 @@ export class WorldState {
     }
 
     const rawSave = localStorage.getItem(WorldState.slotKey(slotIdx));
-    if (!rawSave || rawSave.startsWith(GZIP_PREFIX)) return null;
+    if (!rawSave || rawSave.startsWith(GZIP_PREFIX) || rawSave.startsWith(GZIP2_PREFIX)) return null;
     try {
       const data = JSON.parse(rawSave);
       const gs = data?.gameState || {};
@@ -1164,15 +1497,6 @@ export class WorldState {
     };
   }
 
-  static _bytesToBase64(bytes) {
-    let binary = '';
-    const chunkSize = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-    }
-    return btoa(binary);
-  }
-
   static _base64ToBytes(base64) {
     const binary = atob(base64);
     const bytes = new Uint8Array(binary.length);
@@ -1182,19 +1506,125 @@ export class WorldState {
     return bytes;
   }
 
-  static async _gzipToBase64(text) {
-    const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
-    const buffer = await new Response(stream).arrayBuffer();
-    return GZIP_PREFIX + WorldState._bytesToBase64(new Uint8Array(buffer));
-  }
-
   static async _gunzipFromBase64(raw) {
     const bytes = WorldState._base64ToBytes(raw.slice(GZIP_PREFIX.length));
     const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
     return await new Response(stream).text();
   }
 
-  saveToStorage(gameState, slotIdx = this.activeSlot) {
+  static _bytesToUtf16(bytes) {
+    let out = '';
+    let bitBuf = 0;
+    let bitLen = 0;
+    const CHUNK = 4096;
+    const codes = [];
+
+    for (let i = 0; i < bytes.length; i++) {
+      bitBuf = (bitBuf << 8) | bytes[i];
+      bitLen += 8;
+      if (bitLen >= 15) {
+        bitLen -= 15;
+        codes.push(0x0100 + ((bitBuf >> bitLen) & 0x7fff));
+        bitBuf &= (1 << bitLen) - 1;
+        if (codes.length >= CHUNK) {
+          out += String.fromCharCode(...codes);
+          codes.length = 0;
+        }
+      }
+    }
+    if (bitLen > 0) {
+      codes.push(0x0100 + ((bitBuf << (15 - bitLen)) & 0x7fff));
+    }
+    if (codes.length > 0) {
+      out += String.fromCharCode(...codes);
+    }
+    return out;
+  }
+
+  static _utf16ToBytes(str, byteLen) {
+    const bytes = new Uint8Array(byteLen);
+    let bitBuf = 0;
+    let bitLen = 0;
+    let outIdx = 0;
+
+    for (let i = 0; i < str.length && outIdx < byteLen; i++) {
+      const val = str.charCodeAt(i) - 0x0100;
+      if (val < 0 || val > 0x7fff) {
+        throw new Error('Invalid UTF-16 packed save data');
+      }
+      bitBuf = (bitBuf << 15) | val;
+      bitLen += 15;
+      while (bitLen >= 8 && outIdx < byteLen) {
+        bitLen -= 8;
+        bytes[outIdx++] = (bitBuf >> bitLen) & 0xff;
+        bitBuf &= (1 << bitLen) - 1;
+      }
+    }
+    return bytes;
+  }
+
+  static async _gzipToUtf16(text) {
+    const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
+    const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+    return `${GZIP2_PREFIX}${bytes.length}:${WorldState._bytesToUtf16(bytes)}`;
+  }
+
+  static async _gunzipFromUtf16(raw) {
+    const sep = raw.indexOf(':', GZIP2_PREFIX.length);
+    if (sep === -1) throw new Error('Malformed gz2 save header');
+    const byteLen = parseInt(raw.slice(GZIP2_PREFIX.length, sep), 10);
+    if (!Number.isInteger(byteLen) || byteLen < 0) {
+      throw new Error('Invalid gz2 byte length');
+    }
+    const bytes = WorldState._utf16ToBytes(raw.slice(sep + 1), byteLen);
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return await new Response(stream).text();
+  }
+
+  static async compactExistingSlots(shouldAbort = null) {
+    if (activeMigrationPromise) return false;
+
+    let changed = false;
+    const canGzip = typeof CompressionStream === 'function';
+    const run = (async () => {
+      try {
+        if (localStorage.getItem(WorldState.slotKey(0)) && localStorage.getItem(LEGACY_SAVE_KEY)) {
+          localStorage.removeItem(LEGACY_SAVE_KEY);
+          changed = true;
+        }
+
+        for (let i = 0; i < SAVE_SLOTS_COUNT; i++) {
+          if (shouldAbort && shouldAbort()) break;
+          const raw = localStorage.getItem(WorldState.slotKey(i));
+          if (!raw) continue;
+          if (raw.startsWith(GZIP2_PREFIX)) continue;
+          if (!canGzip && raw.startsWith('{"version":4,')) continue;
+
+          const scratch = new WorldState();
+          const gs = await scratch.loadFromStorage(i, true);
+          if (shouldAbort && shouldAbort()) break;
+          if (!gs) continue;
+
+          const ok = await scratch.saveToStorage(gs, i, true);
+          if (ok) changed = true;
+        }
+      } catch (err) {
+        console.warn('Failed to compact existing save slots:', err);
+      }
+      return changed;
+    })();
+
+    activeMigrationPromise = run;
+    try {
+      return await run;
+    } finally {
+      if (activeMigrationPromise === run) {
+        activeMigrationPromise = null;
+      }
+    }
+  }
+
+  saveToStorage(gameState, slotIdx = this.activeSlot, bypassMigrationWait = false) {
     if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= SAVE_SLOTS_COUNT) {
       return Promise.resolve(false);
     }
@@ -1205,12 +1635,12 @@ export class WorldState {
     // Snapshot synchronously so mutations during async compression cannot corrupt the save
     const { stream, extra } = this._encodeTilesV3();
     const payload = {
-      version: 3,
+      version: 4,
       size: this.size,
       stream,
       extra,
-      droppedItems: this.droppedItems,
-      gameState,
+      droppedItems: this._packDroppedItemsCompact(this.droppedItems),
+      gameState: this._packGameStateCompact(gameState),
     };
 
     const meta = {
@@ -1227,15 +1657,19 @@ export class WorldState {
     const serializedMeta = JSON.stringify(meta);
 
     const runSave = async () => {
+      if (!bypassMigrationWait && activeMigrationPromise) {
+        await activeMigrationPromise;
+      }
+
       let dataToStore = serializedPayload;
       if (typeof CompressionStream === 'function') {
         try {
-          const compressed = await WorldState._gzipToBase64(serializedPayload);
+          const compressed = await WorldState._gzipToUtf16(serializedPayload);
           if (compressed.length < serializedPayload.length) {
             dataToStore = compressed;
           }
         } catch (err) {
-          console.warn('Gzip compression failed, falling back to plain v3 JSON:', err);
+          console.warn('Gzip compression failed, falling back to plain v4 JSON:', err);
         }
       }
 
@@ -1273,18 +1707,27 @@ export class WorldState {
     return promise;
   }
 
-  async loadFromStorage(slotIdx = this.activeSlot) {
+  async loadFromStorage(slotIdx = this.activeSlot, bypassMigrationWait = false) {
     if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= SAVE_SLOTS_COUNT) {
       return null;
     }
     this.activeSlot = slotIdx;
+    if (!bypassMigrationWait && activeMigrationPromise) {
+      await activeMigrationPromise;
+    }
     await this._saveQueue;
 
     const raw = localStorage.getItem(WorldState.slotKey(slotIdx));
     if (!raw) return null;
     try {
       let jsonText = raw;
-      if (raw.startsWith(GZIP_PREFIX)) {
+      if (raw.startsWith(GZIP2_PREFIX)) {
+        if (typeof DecompressionStream !== 'function') {
+          console.warn('Browser does not support DecompressionStream to read gzipped save.');
+          return null;
+        }
+        jsonText = await WorldState._gunzipFromUtf16(raw);
+      } else if (raw.startsWith(GZIP_PREFIX)) {
         if (typeof DecompressionStream !== 'function') {
           console.warn('Browser does not support DecompressionStream to read gzipped save.');
           return null;
@@ -1298,10 +1741,10 @@ export class WorldState {
       let loadedTiles = null;
       let savedSize = BASE_WORLD_SIZE;
 
-      if (data.version === 3 && typeof data.stream === 'string') {
+      if ((data.version === 3 || data.version === 4) && typeof data.stream === 'string') {
         savedSize = data.size;
         if (!Number.isInteger(savedSize) || savedSize < BASE_WORLD_SIZE) return null;
-        loadedTiles = this._decodeTilesV3(data.stream, data.extra, savedSize);
+        loadedTiles = this._decodeTilesV3(data.stream, data.extra, savedSize, data.version >= 4);
       } else if (Array.isArray(data.tiles)) {
         savedSize = Number.isInteger(data.size)
           ? data.size
@@ -1318,13 +1761,17 @@ export class WorldState {
 
       this.setSize(savedSize);
       this.tiles = loadedTiles;
-      this.droppedItems = data.droppedItems || [];
-      let maxUid = this.droppedItems.reduce((m, d) => Math.max(m, d.uid), 0);
+
+      let nextUid = 1;
+      this.droppedItems = this._unpackDroppedItemsCompact(data.droppedItems).map((d) => ({
+        ...d,
+        uid: nextUid++,
+      }));
       for (const t of loadedTiles) {
-        if (t.crop?.cropUid > maxUid) maxUid = t.crop.cropUid;
+        if (t.crop) t.crop.cropUid = nextUid++;
       }
-      this.nextUid = maxUid + 1;
-      return data.gameState || null;
+      this.nextUid = nextUid;
+      return this._unpackGameStateCompact(data.gameState);
     } catch (err) {
       console.warn(`Failed to load slot ${slotIdx + 1}:`, err);
       return null;

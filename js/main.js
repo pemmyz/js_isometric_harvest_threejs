@@ -1059,6 +1059,12 @@ if (autoJoinCode) {
     ui.setCoopStatus(`Auto-connecting to room ${autoJoinCode}...`);
     net.joinRoom(autoJoinCode);
   });
+} else {
+  WorldState.compactExistingSlots(() => gameStarted).then((changed) => {
+    if (changed && !gameStarted) {
+      ui.renderSaveSlots();
+    }
+  });
 }
 
 // 8. Input Listeners (Keyboard, Mouse & Touch)
