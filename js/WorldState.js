@@ -14,6 +14,8 @@ export const SAVE_SLOTS_COUNT = 5;
 const LEGACY_SAVE_KEY = 'forest_furrows_save_v1';
 const GZIP_PREFIX = 'gz1:';
 const GZIP2_PREFIX = 'gz2:';
+const GZIP3_PREFIX = 'gz3:';
+const BIN1_PREFIX = 'bin1:';
 let activeMigrationPromise = null;
 
 const V3_TREE_TO_CHAR = {
@@ -158,6 +160,103 @@ const V3_ITEM_TO_CODE = {
 const V3_CODE_TO_ITEM = Object.fromEntries(
   Object.entries(V3_ITEM_TO_CODE).map(([k, v]) => [v, k])
 );
+
+const V5_EMPTY_STATES = [
+  TILE_STATE.UNTOUCHED,
+  TILE_STATE.CLEARED,
+  TILE_STATE.HOED,
+  TILE_STATE.WATERED,
+  TILE_STATE.HARVESTED,
+];
+const V5_STATE_TO_EMPTY_OP = {
+  [TILE_STATE.UNTOUCHED]: 0,
+  [TILE_STATE.CLEARED]: 1,
+  [TILE_STATE.HOED]: 2,
+  [TILE_STATE.WATERED]: 3,
+  [TILE_STATE.HARVESTED]: 4,
+};
+const V5_TREE_LIST = ['small', 'birch', 'pine', 'oak', 'ancient', 'golden'];
+const V5_ROCK_LIST = ['small', 'medium', 'boulder', 'mineral'];
+const V5_PROP_LIST = [
+  { kind: 'grass', variant: 0 },
+  { kind: 'grass', variant: 1 },
+  { kind: 'grass', variant: 2 },
+  { kind: 'flower', variant: 0 },
+  { kind: 'flower', variant: 1 },
+  { kind: 'flower', variant: 2 },
+  { kind: 'bush', variant: 0 },
+  { kind: 'bush', variant: 1 },
+  { kind: 'bush', variant: 2 },
+];
+
+class BinaryWriter {
+  constructor(initialSize = 2048) {
+    this.buf = new Uint8Array(initialSize);
+    this.len = 0;
+  }
+
+  _grow(need) {
+    if (this.len + need <= this.buf.length) return;
+    let nextCap = this.buf.length * 2;
+    while (nextCap < this.len + need) nextCap *= 2;
+    const next = new Uint8Array(nextCap);
+    next.set(this.buf.subarray(0, this.len));
+    this.buf = next;
+  }
+
+  u8(v) {
+    this._grow(1);
+    this.buf[this.len++] = v & 0xff;
+  }
+
+  varint(n) {
+    let v = Math.max(0, Math.floor(n)) >>> 0;
+    this._grow(5);
+    while (v >= 0x80) {
+      this.buf[this.len++] = (v & 0x7f) | 0x80;
+      v >>>= 7;
+    }
+    this.buf[this.len++] = v;
+  }
+
+  svarint(n) {
+    const i = Math.round(n) | 0;
+    const zz = ((i << 1) ^ (i >> 31)) >>> 0;
+    this.varint(zz);
+  }
+
+  toUint8Array() {
+    return this.buf.subarray(0, this.len);
+  }
+}
+
+class BinaryReader {
+  constructor(bytes) {
+    this.buf = bytes;
+    this.pos = 0;
+  }
+
+  u8() {
+    if (this.pos >= this.buf.length) throw new Error('Unexpected EOF');
+    return this.buf[this.pos++];
+  }
+
+  varint() {
+    let res = 0;
+    let shift = 0;
+    while (true) {
+      const b = this.u8();
+      res |= (b & 0x7f) << shift;
+      if ((b & 0x80) === 0) return res >>> 0;
+      shift += 7;
+    }
+  }
+
+  svarint() {
+    const zz = this.varint();
+    return (zz >>> 1) ^ -(zz & 1);
+  }
+}
 
 export class WorldState {
   constructor(size = WORLD_SIZE) {
@@ -844,33 +943,479 @@ export class WorldState {
   }
 
   /* ========================================================================
-     Compact v3/v4 Storage Packers / Unpackers (Local Save Only)
+     Compact v5 Binary & Legacy v3/v4 Storage Packers / Unpackers
      ======================================================================== */
 
-  _packCropCompact(crop) {
-    const stage = crop.stage || 0;
-    const code = Object.prototype.hasOwnProperty.call(V3_CROP_TO_CODE, crop.cropId)
-      ? V3_CROP_TO_CODE[crop.cropId]
-      : crop.cropId;
-    const arr = [
-      code,
-      stage,
-      crop.progressDays ? Math.round(crop.progressDays * 100) / 100 : 0,
-      crop.wateredToday ? 1 : 0,
-      crop.daysPlanted || 0,
-      crop.wateredDays || 0,
-      crop.outOfSeasonExtra || 0,
-      crop.sproutTimer ? Math.round(crop.sproutTimer * 100) / 100 : 0,
-    ];
+  _encodeWorldBinaryV5(gameState) {
+    const w = new BinaryWriter(Math.max(2048, this.tiles.length));
+    w.u8(5); // Binary format v5
+    w.varint(this.size);
 
-    if (crop.fullyGrown !== undefined && Boolean(crop.fullyGrown) !== (stage >= 4)) {
-      arr.push(crop.fullyGrown ? 1 : 0);
+    let runOp = -1;
+    let runCount = 0;
+    const flushRun = () => {
+      if (runCount <= 0) return;
+      if (runCount === 1) {
+        w.u8(runOp); // 0..4
+      } else {
+        w.u8(5 + runOp); // 5..9 + varint count
+        w.varint(runCount);
+      }
+      runOp = -1;
+      runCount = 0;
+    };
+
+    for (let i = 0; i < this.tiles.length; i++) {
+      const t = this.tiles[i];
+      const hasFlag = t.isPond || t.isPondBank || t.isCabin || t.isShippingBin;
+      const hasObj = t.tree || t.rock || t.crop || t.prop || t.decor;
+
+      if (!hasFlag && !hasObj) {
+        const op = V5_STATE_TO_EMPTY_OP[t.state];
+        if (op !== undefined) {
+          if (op === runOp) {
+            runCount++;
+          } else {
+            flushRun();
+            runOp = op;
+            runCount = 1;
+          }
+          continue;
+        }
+      }
+
+      flushRun();
+
+      if (hasFlag && !hasObj) {
+        if (t.isPond && t.state === TILE_STATE.UNTOUCHED) { w.u8(10); continue; }
+        if (t.isPondBank && t.state === TILE_STATE.UNTOUCHED) { w.u8(11); continue; }
+        if (t.isCabin && t.state === TILE_STATE.CLEARED) { w.u8(12); continue; }
+        if (t.isShippingBin && t.state === TILE_STATE.CLEARED) { w.u8(13); continue; }
+      }
+
+      if (!hasFlag && t.state === TILE_STATE.UNTOUCHED) {
+        if (t.tree && !t.rock && !t.crop && !t.prop && !t.decor) {
+          const idx = V5_TREE_LIST.indexOf(t.tree.type);
+          const def = TREE_TYPES[t.tree.type];
+          if (idx >= 0 && def && !t.tree.isStump && !t.tree.targetType && !t.tree.saplingDays && t.tree.hp === def.hp) {
+            w.u8(14 + idx);
+            continue;
+          }
+        } else if (t.rock && !t.tree && !t.crop && !t.prop && !t.decor) {
+          const idx = V5_ROCK_LIST.indexOf(t.rock.type);
+          const def = ROCK_TYPES[t.rock.type];
+          if (idx >= 0 && def && t.rock.hp === def.hp) {
+            w.u8(20 + idx);
+            continue;
+          }
+        } else if (t.prop && !t.tree && !t.rock && !t.crop && !t.decor) {
+          const kindCode = V3_PROP_KIND_TO_CODE[t.prop.kind];
+          if (kindCode !== undefined && t.prop.variant >= 0 && t.prop.variant <= 2) {
+            w.u8(24 + kindCode * 3 + t.prop.variant);
+            continue;
+          }
+        }
+      }
+
+      // Complex/modified tile (op 33)
+      w.u8(33);
+      const special = t.isPond ? 1 : t.isPondBank ? 2 : t.isCabin ? 3 : t.isShippingBin ? 4 : 0;
+      const hasOther = Boolean(t.tree || t.rock || t.prop || t.decor);
+      w.u8((t.state & 7) | ((special & 7) << 3) | (t.crop ? 64 : 0) | (hasOther ? 128 : 0));
+
+      if (hasOther) {
+        w.u8((t.tree ? 1 : 0) | (t.rock ? 2 : 0) | (t.prop ? 4 : 0) | (t.decor ? 8 : 0));
+      }
+
+      if (t.tree) {
+        const typeCode = V3_TREE_TO_CODE[t.tree.type] || 3;
+        const defHp = TREE_TYPES[t.tree.type]?.hp ?? 5;
+        const defStumpHp = Math.max(2, Math.ceil(defHp * 0.4));
+        const customStump = Number.isFinite(t.tree.stumpHp) && t.tree.stumpHp !== defStumpHp;
+        const hasTarget = Boolean(t.tree.targetType);
+        w.u8((typeCode & 7) | (t.tree.isStump ? 8 : 0) | (hasTarget ? 16 : 0) | (customStump ? 32 : 0));
+        w.svarint(Number.isFinite(t.tree.hp) ? t.tree.hp : defHp);
+        if (customStump) w.svarint(t.tree.stumpHp);
+        if (hasTarget) {
+          w.u8(V3_TREE_TO_CODE[t.tree.targetType] || 4);
+          w.varint(t.tree.saplingDays || 0);
+        }
+      }
+
+      if (t.rock) {
+        const typeCode = V3_ROCK_TO_CODE[t.rock.type] ?? 0;
+        const defHp = ROCK_TYPES[t.rock.type]?.hp ?? 2;
+        const isDef = !Number.isFinite(t.rock.hp) || t.rock.hp === defHp;
+        w.u8((typeCode & 3) | (isDef ? 0 : 4));
+        if (!isDef) w.svarint(t.rock.hp);
+      }
+
+      if (t.crop) {
+        const crop = t.crop;
+        const cropCode = V3_CROP_TO_CODE[crop.cropId] ?? 0;
+        const stage = crop.stage || 0;
+        const extra = crop.outOfSeasonExtra || 0;
+        // 1 byte: crop(3 bits) | stage(3 bits) | wateredToday(1 bit) | outOfSeasonExtra>0(1 bit)
+        w.u8((cropCode & 7) | ((stage & 7) << 3) | (crop.wateredToday ? 64 : 0) | (extra > 0 ? 128 : 0));
+
+        const prog100 = Math.max(0, Math.round((crop.progressDays || 0) * 100));
+        const daysP = crop.daysPlanted || 0;
+        const waterD = crop.wateredDays || 0;
+        const sprout100 = Math.round((crop.sproutTimer || 0) * 100);
+        const customGrown = crop.fullyGrown !== undefined && Boolean(crop.fullyGrown) !== (stage >= 4);
+
+        w.u8(
+          (prog100 !== 0 ? 1 : 0) |
+          (daysP !== 0 ? 2 : 0) |
+          (waterD !== 0 ? 4 : 0) |
+          (sprout100 !== 0 ? 8 : 0) |
+          (customGrown ? 16 : 0) |
+          (customGrown && crop.fullyGrown ? 32 : 0) |
+          (extra > 1 ? 64 : 0)
+        );
+        if (prog100 !== 0) w.varint(prog100);
+        if (daysP !== 0) w.varint(daysP);
+        if (waterD !== 0) w.varint(waterD);
+        if (sprout100 !== 0) w.svarint(sprout100);
+        if (extra > 1) w.varint(extra);
+      }
+
+      if (t.prop) {
+        const kindCode = V3_PROP_KIND_TO_CODE[t.prop.kind] ?? 0;
+        w.u8((kindCode & 3) | (((t.prop.variant || 0) & 7) << 2));
+      }
+
+      if (t.decor) {
+        w.u8(V3_DECOR_TO_CODE[t.decor.kind] ?? 1);
+      }
     }
 
-    while (arr.length > 1 && arr[arr.length - 1] === 0) {
-      arr.pop();
+    flushRun();
+
+    // Dropped items
+    w.varint(this.droppedItems.length);
+    for (const d of this.droppedItems) {
+      w.u8(V3_ITEM_TO_CODE[d.itemId] ?? 4);
+      w.varint(d.qty || 1);
+      w.svarint(Math.round(d.gx * 100));
+      w.svarint(Math.round(d.gz * 100));
     }
-    return arr;
+
+    // GameState
+    if (!gameState) {
+      w.u8(0);
+    } else {
+      w.u8(1);
+      w.svarint(Math.round((gameState.hp ?? 100) * 100));
+      w.varint(gameState.maxHp ?? 100);
+      w.svarint(Math.round((gameState.energy ?? 100) * 100));
+      w.varint(gameState.maxEnergy ?? 100);
+      w.varint(gameState.gold ?? 150);
+      w.varint(gameState.xp ?? 0);
+      w.varint(gameState.level ?? 1);
+      w.varint(gameState.day ?? 1);
+      w.u8(gameState.seasonIdx ?? 0);
+      w.varint(Math.round((gameState.minutesOfDay ?? 360) * 100));
+      w.varint(Math.round((gameState.playtimeSeconds ?? 0) * 100));
+      w.varint(gameState.totalDaysPassed ?? 0);
+
+      const pp = gameState.playerPos;
+      const hasPos = Boolean(pp && Number.isFinite(pp.wx) && Number.isFinite(pp.wz));
+      w.u8((gameState.isRaining ? 1 : 0) | (hasPos ? 2 : 0));
+      w.u8(gameState.selectedQuickIdx ?? 0);
+
+      const tt = gameState.toolTiers || {};
+      w.u8(tt.axe || 1);
+      w.u8(tt.pickaxe || 1);
+      w.u8(tt.hoe || 1);
+      w.u8(tt.watering_can || 1);
+      w.varint(gameState.waterLevel ?? 0);
+      w.u8(gameState.backpackLevel ?? 5);
+
+      const occupied = [];
+      if (Array.isArray(gameState.slots)) {
+        for (let i = 0; i < gameState.slots.length; i++) {
+          if (gameState.slots[i]) occupied.push([i, gameState.slots[i]]);
+        }
+      }
+      w.varint(occupied.length);
+      for (const [idx, s] of occupied) {
+        const qty = s.qty || 1;
+        w.u8((idx & 0x7f) | (qty > 1 ? 0x80 : 0));
+        w.u8(V3_ITEM_TO_CODE[s.itemId] ?? 4);
+        if (qty > 1) w.varint(qty);
+      }
+
+      if (hasPos) {
+        w.svarint(Math.round(pp.wx * 100));
+        w.svarint(Math.round(pp.wz * 100));
+        w.u8(pp.dir || 0);
+        w.u8(pp.inInterior ? 1 : 0);
+        w.svarint(Math.round((pp.outdoorReturn?.wx ?? pp.wx) * 100));
+        w.svarint(Math.round((pp.outdoorReturn?.wz ?? pp.wz) * 100));
+        const hasP2 = Boolean(pp.p2 && Number.isFinite(pp.p2.wx) && Number.isFinite(pp.p2.wz));
+        w.u8(hasP2 ? 1 : 0);
+        if (hasP2) {
+          w.svarint(Math.round(pp.p2.wx * 100));
+          w.svarint(Math.round(pp.p2.wz * 100));
+          w.u8(pp.p2.dir || 0);
+        }
+      }
+    }
+
+    return w.toUint8Array();
+  }
+
+  _decodeWorldBinaryV5(bytes) {
+    const r = new BinaryReader(bytes);
+    const ver = r.u8();
+    if (ver !== 5) return null;
+    const size = r.varint();
+    if (!Number.isInteger(size) || size < BASE_WORLD_SIZE) return null;
+
+    const total = size * size;
+    const tiles = new Array(total);
+    const makeBase = (gx, gz, state) => ({
+      gx,
+      gz,
+      state,
+      isPond: false,
+      isPondBank: false,
+      isCabin: false,
+      isShippingBin: false,
+      tree: null,
+      rock: null,
+      crop: null,
+      prop: null,
+      decor: null,
+    });
+
+    let tileIdx = 0;
+    while (tileIdx < total) {
+      const op = r.u8();
+      if (op <= 9) {
+        const state = V5_EMPTY_STATES[op % 5];
+        const count = op <= 4 ? 1 : r.varint();
+        for (let k = 0; k < count && tileIdx < total; k++, tileIdx++) {
+          tiles[tileIdx] = makeBase(tileIdx % size, Math.floor(tileIdx / size), state);
+        }
+        continue;
+      }
+
+      const gx = tileIdx % size;
+      const gz = Math.floor(tileIdx / size);
+      if (op >= 10 && op <= 13) {
+        const t = makeBase(gx, gz, op >= 12 ? TILE_STATE.CLEARED : TILE_STATE.UNTOUCHED);
+        if (op === 10) t.isPond = true;
+        else if (op === 11) t.isPondBank = true;
+        else if (op === 12) t.isCabin = true;
+        else t.isShippingBin = true;
+        tiles[tileIdx++] = t;
+      } else if (op >= 14 && op <= 19) {
+        const type = V5_TREE_LIST[op - 14];
+        const def = TREE_TYPES[type];
+        const t = makeBase(gx, gz, TILE_STATE.UNTOUCHED);
+        t.tree = {
+          type,
+          hp: def.hp,
+          maxHp: def.hp,
+          isStump: false,
+          stumpHp: Math.max(2, Math.ceil(def.hp * 0.4)),
+          hitFlash: 0,
+          falling: false,
+          fallAngle: 0,
+          fallDir: 1,
+        };
+        tiles[tileIdx++] = t;
+      } else if (op >= 20 && op <= 23) {
+        const type = V5_ROCK_LIST[op - 20];
+        const def = ROCK_TYPES[type];
+        const t = makeBase(gx, gz, TILE_STATE.UNTOUCHED);
+        t.rock = { type, hp: def.hp, maxHp: def.hp, hitFlash: 0 };
+        tiles[tileIdx++] = t;
+      } else if (op >= 24 && op <= 32) {
+        const pDef = V5_PROP_LIST[op - 24];
+        const t = makeBase(gx, gz, TILE_STATE.UNTOUCHED);
+        t.prop = { kind: pDef.kind, variant: pDef.variant };
+        tiles[tileIdx++] = t;
+      } else if (op === 33) {
+        const hdr = r.u8();
+        const t = makeBase(gx, gz, hdr & 7);
+        const special = (hdr >> 3) & 7;
+        if (special === 1) t.isPond = true;
+        else if (special === 2) t.isPondBank = true;
+        else if (special === 3) t.isCabin = true;
+        else if (special === 4) t.isShippingBin = true;
+
+        const hasCrop = Boolean(hdr & 64);
+        const mask = hdr & 128 ? r.u8() : 0;
+
+        if (mask & 1) {
+          const th = r.u8();
+          const type = V3_CODE_TO_TREE[th & 7] ?? 'pine';
+          const maxHp = TREE_TYPES[type]?.hp ?? 5;
+          const defStumpHp = Math.max(2, Math.ceil(maxHp * 0.4));
+          const hp = r.svarint();
+          const stumpHp = th & 32 ? r.svarint() : defStumpHp;
+          let targetType;
+          let saplingDays = 0;
+          if (th & 16) {
+            targetType = V3_CODE_TO_TREE[r.u8()];
+            saplingDays = r.varint();
+          }
+          t.tree = {
+            type,
+            hp,
+            maxHp,
+            isStump: Boolean(th & 8),
+            stumpHp,
+            targetType,
+            saplingDays,
+            hitFlash: 0,
+            falling: false,
+            fallAngle: 0,
+            fallDir: 1,
+          };
+        }
+
+        if (mask & 2) {
+          const rh = r.u8();
+          const type = V3_CODE_TO_ROCK[rh & 3] ?? 'small';
+          const maxHp = ROCK_TYPES[type]?.hp ?? 2;
+          const hp = rh & 4 ? r.svarint() : maxHp;
+          t.rock = { type, hp, maxHp, hitFlash: 0 };
+        }
+
+        if (hasCrop) {
+          const cb = r.u8();
+          const cf = r.u8();
+          const cropId = V3_CODE_TO_CROP[cb & 7] ?? 'turnip';
+          const stage = (cb >> 3) & 7;
+          const wateredToday = Boolean(cb & 64);
+          let outOfSeasonExtra = cb & 128 ? 1 : 0;
+          const progressDays = cf & 1 ? r.varint() / 100 : 0;
+          const daysPlanted = cf & 2 ? r.varint() : 0;
+          const wateredDays = cf & 4 ? r.varint() : 0;
+          const sproutTimer = cf & 8 ? r.svarint() / 100 : 0;
+          const fullyGrown = cf & 16 ? Boolean(cf & 32) : stage >= 4;
+          if (cf & 64) outOfSeasonExtra = r.varint();
+          t.crop = {
+            cropId,
+            stage,
+            progressDays,
+            wateredToday,
+            daysPlanted,
+            wateredDays,
+            outOfSeasonExtra,
+            sproutTimer,
+            fullyGrown,
+          };
+        }
+
+        if (mask & 4) {
+          const pb = r.u8();
+          t.prop = {
+            kind: V3_CODE_TO_PROP_KIND[pb & 3] ?? 'grass',
+            variant: (pb >> 2) & 7,
+          };
+        }
+
+        if (mask & 8) {
+          t.decor = { kind: V3_CODE_TO_DECOR[r.u8()] ?? 'fence' };
+        }
+
+        tiles[tileIdx++] = t;
+      } else {
+        return null;
+      }
+    }
+
+    const dropCount = r.varint();
+    const droppedItems = new Array(dropCount);
+    for (let i = 0; i < dropCount; i++) {
+      const itemId = V3_CODE_TO_ITEM[r.u8()] ?? 'wood';
+      const qty = r.varint();
+      const gx = r.svarint() / 100;
+      const gz = r.svarint() / 100;
+      droppedItems[i] = { uid: 0, itemId, qty, gx, gz, bobPhase: Math.random() * Math.PI * 2 };
+    }
+
+    let gameState = null;
+    if (r.u8() === 1) {
+      const hp = r.svarint() / 100;
+      const maxHp = r.varint();
+      const energy = r.svarint() / 100;
+      const maxEnergy = r.varint();
+      const gold = r.varint();
+      const xp = r.varint();
+      const level = r.varint();
+      const day = r.varint();
+      const seasonIdx = r.u8();
+      const minutesOfDay = r.varint() / 100;
+      const playtimeSeconds = r.varint() / 100;
+      const totalDaysPassed = r.varint();
+      const flags = r.u8();
+      const selectedQuickIdx = r.u8();
+      const toolTiers = {
+        axe: r.u8(),
+        pickaxe: r.u8(),
+        hoe: r.u8(),
+        watering_can: r.u8(),
+      };
+      const waterLevel = r.varint();
+      const backpackLevel = r.u8();
+
+      const occupiedCount = r.varint();
+      const slots = new Array(TOTAL_BAG_SLOTS).fill(null);
+      for (let i = 0; i < occupiedCount; i++) {
+        const idxByte = r.u8();
+        const slotIdx = idxByte & 0x7f;
+        const itemId = V3_CODE_TO_ITEM[r.u8()] ?? 'wood';
+        const qty = idxByte & 0x80 ? r.varint() : 1;
+        if (slotIdx < slots.length) {
+          slots[slotIdx] = { itemId, qty };
+        }
+      }
+
+      let playerPos = null;
+      if (flags & 2) {
+        const wx = r.svarint() / 100;
+        const wz = r.svarint() / 100;
+        const dir = r.u8();
+        const inInterior = Boolean(r.u8());
+        const retWx = r.svarint() / 100;
+        const retWz = r.svarint() / 100;
+        const hasP2 = r.u8() === 1;
+        const p2 = hasP2
+          ? { wx: r.svarint() / 100, wz: r.svarint() / 100, dir: r.u8() }
+          : null;
+        playerPos = { wx, wz, dir, inInterior, outdoorReturn: { wx: retWx, wz: retWz }, p2 };
+      }
+
+      gameState = {
+        hp,
+        maxHp,
+        energy,
+        maxEnergy,
+        gold,
+        xp,
+        level,
+        day,
+        seasonIdx,
+        minutesOfDay,
+        playtimeSeconds,
+        totalDaysPassed,
+        isRaining: Boolean(flags & 1),
+        backpackLevel,
+        slots,
+        selectedQuickIdx,
+        toolTiers,
+        waterLevel,
+        playerPos,
+      };
+    }
+
+    return { size, tiles, droppedItems, gameState };
   }
 
   _unpackCropCompact(raw, isV4 = false) {
@@ -890,33 +1435,6 @@ export class WorldState {
       sproutTimer: raw[sproutIdx] || 0,
       fullyGrown: raw[grownIdx] !== undefined ? Boolean(raw[grownIdx]) : stage >= 4,
     };
-  }
-
-  _packTreeCompact(tree) {
-    const def = TREE_TYPES[tree.type];
-    const typeCode = Object.prototype.hasOwnProperty.call(V3_TREE_TO_CODE, tree.type)
-      ? V3_TREE_TO_CODE[tree.type]
-      : tree.type;
-    const defHp = def?.hp ?? 5;
-    const defStumpHp = Math.max(2, Math.ceil(defHp * 0.4));
-    const targetCode = tree.targetType
-      ? (Object.prototype.hasOwnProperty.call(V3_TREE_TO_CODE, tree.targetType)
-          ? V3_TREE_TO_CODE[tree.targetType]
-          : tree.targetType)
-      : 0;
-    const arr = [
-      typeCode,
-      Number.isFinite(tree.hp) ? tree.hp : defHp,
-      tree.isStump ? 1 : 0,
-      Number.isFinite(tree.stumpHp) && tree.stumpHp !== defStumpHp ? tree.stumpHp : 0,
-      targetCode,
-      tree.saplingDays || 0,
-    ];
-    // Keep at least [typeCode, hp] so hp === 0 is preserved explicitly
-    while (arr.length > 2 && arr[arr.length - 1] === 0) {
-      arr.pop();
-    }
-    return arr;
   }
 
   _unpackTreeCompact(raw) {
@@ -957,16 +1475,6 @@ export class WorldState {
     };
   }
 
-  _packRockCompact(rock) {
-    const def = ROCK_TYPES[rock.type];
-    const typeCode = Object.prototype.hasOwnProperty.call(V3_ROCK_TO_CODE, rock.type)
-      ? V3_ROCK_TO_CODE[rock.type]
-      : rock.type;
-    return Number.isFinite(rock.hp) && def && rock.hp !== def.hp
-      ? [typeCode, rock.hp]
-      : [typeCode];
-  }
-
   _unpackRockCompact(raw) {
     if (!Array.isArray(raw)) {
       const maxHp = ROCK_TYPES[raw.t]?.hp ?? 2;
@@ -987,25 +1495,10 @@ export class WorldState {
     };
   }
 
-  _packPropCompact(prop) {
-    const code = Object.prototype.hasOwnProperty.call(V3_PROP_KIND_TO_CODE, prop.kind)
-      ? V3_PROP_KIND_TO_CODE[prop.kind]
-      : prop.kind;
-    return prop.variant ? [code, prop.variant] : [code];
-  }
-
   _unpackPropCompact(raw) {
     if (!Array.isArray(raw)) return { ...raw };
     const kind = typeof raw[0] === 'number' ? (V3_CODE_TO_PROP_KIND[raw[0]] ?? 'grass') : raw[0];
     return { kind, variant: raw[1] || 0 };
-  }
-
-  _packDecorCompact(decor) {
-    const keys = Object.keys(decor);
-    if (keys.length === 1 && Object.prototype.hasOwnProperty.call(V3_DECOR_TO_CODE, decor.kind)) {
-      return V3_DECOR_TO_CODE[decor.kind];
-    }
-    return { ...decor };
   }
 
   _unpackDecorCompact(raw) {
@@ -1013,21 +1506,6 @@ export class WorldState {
       return { kind: V3_CODE_TO_DECOR[raw] ?? 'fence' };
     }
     return { ...raw };
-  }
-
-  _packDroppedItemsCompact(items) {
-    if (!Array.isArray(items) || items.length === 0) return [];
-    return items.map((d) => {
-      const code = Object.prototype.hasOwnProperty.call(V3_ITEM_TO_CODE, d.itemId)
-        ? V3_ITEM_TO_CODE[d.itemId]
-        : d.itemId;
-      return [
-        code,
-        d.qty || 1,
-        Math.round(d.gx * 100) / 100,
-        Math.round(d.gz * 100) / 100,
-      ];
-    });
   }
 
   _unpackDroppedItemsCompact(rawItems) {
@@ -1044,60 +1522,6 @@ export class WorldState {
         bobPhase: Math.random() * Math.PI * 2,
       };
     });
-  }
-
-  _packGameStateCompact(gs) {
-    if (!gs) return null;
-    const tt = gs.toolTiers || {};
-    const compactSlots = [];
-    if (Array.isArray(gs.slots)) {
-      for (let i = 0; i < gs.slots.length; i++) {
-        const s = gs.slots[i];
-        if (!s) continue;
-        const code = Object.prototype.hasOwnProperty.call(V3_ITEM_TO_CODE, s.itemId)
-          ? V3_ITEM_TO_CODE[s.itemId]
-          : s.itemId;
-        compactSlots.push(s.qty === 1 ? [i, code] : [i, code, s.qty]);
-      }
-    }
-
-    const pp = gs.playerPos;
-    const packedPos = pp && Number.isFinite(pp.wx) && Number.isFinite(pp.wz)
-      ? [
-          Math.round(pp.wx * 100) / 100,
-          Math.round(pp.wz * 100) / 100,
-          pp.dir || 0,
-          pp.inInterior ? 1 : 0,
-          Math.round((pp.outdoorReturn?.wx ?? pp.wx) * 100) / 100,
-          Math.round((pp.outdoorReturn?.wz ?? pp.wz) * 100) / 100,
-          Math.round((pp.p2?.wx ?? pp.wx + 1) * 100) / 100,
-          Math.round((pp.p2?.wz ?? pp.wz) * 100) / 100,
-          pp.p2?.dir || 0,
-        ]
-      : null;
-
-    const packed = [
-      Math.round((gs.hp ?? 100) * 100) / 100,
-      gs.maxHp ?? 100,
-      Math.round((gs.energy ?? 100) * 100) / 100,
-      gs.maxEnergy ?? 100,
-      gs.gold ?? 150,
-      gs.xp ?? 0,
-      gs.level ?? 1,
-      gs.day ?? 1,
-      gs.seasonIdx ?? 0,
-      Math.round((gs.minutesOfDay ?? 360) * 100) / 100,
-      Math.round((gs.playtimeSeconds ?? 0) * 100) / 100,
-      gs.totalDaysPassed ?? 0,
-      gs.isRaining ? 1 : 0,
-      gs.selectedQuickIdx ?? 0,
-      [tt.axe || 1, tt.pickaxe || 1, tt.hoe || 1, tt.watering_can || 1],
-      gs.waterLevel ?? 0,
-      compactSlots,
-      gs.backpackLevel ?? 5,
-    ];
-    if (packedPos) packed.push(packedPos);
-    return packed;
   }
 
   _unpackGameStateCompact(raw) {
@@ -1155,104 +1579,6 @@ export class WorldState {
       waterLevel: raw[15] ?? 0,
       playerPos,
     };
-  }
-
-  _encodeTilesV3() {
-    let stream = '';
-    const extra = [];
-    let runChar = '';
-    let runCount = 0;
-
-    const flushRun = () => {
-      if (runCount <= 0) return;
-      stream += runCount === 1 ? runChar : `${runChar}${runCount}`;
-      runChar = '';
-      runCount = 0;
-    };
-
-    for (let i = 0; i < this.tiles.length; i++) {
-      const t = this.tiles[i];
-      const hasFlag = t.isPond || t.isPondBank || t.isCabin || t.isShippingBin;
-      const hasObj = t.tree || t.rock || t.crop || t.prop || t.decor;
-
-      if (!hasFlag && !hasObj) {
-        const ch = V3_EMPTY_RUN_CHARS[t.state];
-        if (ch) {
-          if (ch === runChar) {
-            runCount++;
-          } else {
-            flushRun();
-            runChar = ch;
-            runCount = 1;
-          }
-          continue;
-        }
-      }
-
-      flushRun();
-
-      if (hasFlag && !hasObj) {
-        if (t.isPond && t.state === TILE_STATE.UNTOUCHED) { stream += 'P'; continue; }
-        if (t.isPondBank && t.state === TILE_STATE.UNTOUCHED) { stream += 'B'; continue; }
-        if (t.isCabin && t.state === TILE_STATE.CLEARED) { stream += 'C'; continue; }
-        if (t.isShippingBin && t.state === TILE_STATE.CLEARED) { stream += 'S'; continue; }
-      }
-
-      if (!hasFlag && t.state === TILE_STATE.UNTOUCHED) {
-        if (t.tree && !t.rock && !t.crop && !t.prop && !t.decor) {
-          const def = TREE_TYPES[t.tree.type];
-          const ch = V3_TREE_TO_CHAR[t.tree.type];
-          if (
-            ch &&
-            def &&
-            !t.tree.isStump &&
-            !t.tree.targetType &&
-            !t.tree.saplingDays &&
-            t.tree.hp === def.hp
-          ) {
-            stream += ch;
-            continue;
-          }
-        } else if (t.rock && !t.tree && !t.crop && !t.prop && !t.decor) {
-          const def = ROCK_TYPES[t.rock.type];
-          const ch = V3_ROCK_TO_CHAR[t.rock.type];
-          if (ch && def && t.rock.hp === def.hp) {
-            stream += ch;
-            continue;
-          }
-        } else if (t.prop && !t.tree && !t.rock && !t.crop && !t.decor) {
-          const chars = V3_PROP_TO_CHAR[t.prop.kind];
-          const ch = chars ? chars[t.prop.variant] : null;
-          if (ch) {
-            stream += ch;
-            continue;
-          }
-        }
-      }
-
-      const packed = [t.state];
-      if (t.isPond) packed.push('P');
-      else if (t.isPondBank) packed.push('B');
-      else if (t.isCabin) packed.push('C');
-      else if (t.isShippingBin) packed.push('S');
-      else packed.push(0);
-
-      packed.push(t.tree ? this._packTreeCompact(t.tree) : 0);
-      packed.push(t.rock ? this._packRockCompact(t.rock) : 0);
-      packed.push(t.crop ? this._packCropCompact(t.crop) : 0);
-      packed.push(t.prop ? this._packPropCompact(t.prop) : 0);
-      packed.push(t.decor ? this._packDecorCompact(t.decor) : 0);
-
-      while (packed.length > 1 && packed[packed.length - 1] === 0) {
-        packed.pop();
-      }
-
-      stream += 'x';
-      extra.push(packed);
-    }
-
-    flushRun();
-    return { stream, extra };
   }
 
   _decodeTilesV3(stream, extra, size, isV4 = false) {
@@ -1465,7 +1791,14 @@ export class WorldState {
     }
 
     const rawSave = localStorage.getItem(WorldState.slotKey(slotIdx));
-    if (!rawSave || rawSave.startsWith(GZIP_PREFIX) || rawSave.startsWith(GZIP2_PREFIX)) return null;
+    if (
+      !rawSave ||
+      rawSave.startsWith(GZIP_PREFIX) ||
+      rawSave.startsWith(GZIP2_PREFIX) ||
+      rawSave.startsWith(GZIP3_PREFIX) ||
+      rawSave.startsWith(BIN1_PREFIX)
+    ) return null;
+
     try {
       const data = JSON.parse(rawSave);
       const gs = data?.gameState || {};
@@ -1615,12 +1948,6 @@ export class WorldState {
     return bytes;
   }
 
-  static async _gzipToUtf16(text) {
-    const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
-    const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-    return `${GZIP2_PREFIX}${bytes.length}:${WorldState._bytesToUtf16(bytes)}`;
-  }
-
   static async _gunzipFromUtf16(raw) {
     const sep = raw.indexOf(':', GZIP2_PREFIX.length);
     if (sep === -1) throw new Error('Malformed gz2 save header');
@@ -1631,6 +1958,34 @@ export class WorldState {
     const bytes = WorldState._utf16ToBytes(raw.slice(sep + 1), byteLen);
     const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
     return await new Response(stream).text();
+  }
+
+  static async _gzipBytesToUtf16(bytes) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+    const gzBytes = new Uint8Array(await new Response(stream).arrayBuffer());
+    return `${GZIP3_PREFIX}${gzBytes.length}:${WorldState._bytesToUtf16(gzBytes)}`;
+  }
+
+  static async _gunzipBytesFromUtf16(raw) {
+    const sep = raw.indexOf(':', GZIP3_PREFIX.length);
+    if (sep === -1) throw new Error('Malformed gz3 save header');
+    const byteLen = parseInt(raw.slice(GZIP3_PREFIX.length, sep), 10);
+    if (!Number.isInteger(byteLen) || byteLen < 0) {
+      throw new Error('Invalid gz3 byte length');
+    }
+    const gzBytes = WorldState._utf16ToBytes(raw.slice(sep + 1), byteLen);
+    const stream = new Blob([gzBytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+
+  static _decodeBytesFromUtf16(raw) {
+    const sep = raw.indexOf(':', BIN1_PREFIX.length);
+    if (sep === -1) throw new Error('Malformed bin1 save header');
+    const byteLen = parseInt(raw.slice(BIN1_PREFIX.length, sep), 10);
+    if (!Number.isInteger(byteLen) || byteLen < 0) {
+      throw new Error('Invalid bin1 byte length');
+    }
+    return WorldState._utf16ToBytes(raw.slice(sep + 1), byteLen);
   }
 
   static async compactExistingSlots(shouldAbort = null) {
@@ -1649,8 +2004,8 @@ export class WorldState {
           if (shouldAbort && shouldAbort()) break;
           const raw = localStorage.getItem(WorldState.slotKey(i));
           if (!raw) continue;
-          if (raw.startsWith(GZIP2_PREFIX)) continue;
-          if (!canGzip && raw.startsWith('{"version":4,')) continue;
+          if (raw.startsWith(GZIP3_PREFIX)) continue;
+          if (!canGzip && raw.startsWith(BIN1_PREFIX)) continue;
 
           const scratch = new WorldState();
           const gs = await scratch.loadFromStorage(i, true);
@@ -1684,16 +2039,9 @@ export class WorldState {
     const slotKey = WorldState.slotKey(slotIdx);
     const metaKey = WorldState.metaKey(slotIdx);
 
-    // Snapshot synchronously so mutations during async compression cannot corrupt the save
-    const { stream, extra } = this._encodeTilesV3();
-    const payload = {
-      version: 4,
-      size: this.size,
-      stream,
-      extra,
-      droppedItems: this._packDroppedItemsCompact(this.droppedItems),
-      gameState: this._packGameStateCompact(gameState),
-    };
+    // Snapshot synchronously as compact v5 binary before async gzip compression
+    const rawBin = this._encodeWorldBinaryV5(gameState);
+    const uncompressedBinStr = `${BIN1_PREFIX}${rawBin.length}:${WorldState._bytesToUtf16(rawBin)}`;
 
     const meta = {
       size: this.size,
@@ -1704,8 +2052,6 @@ export class WorldState {
       gold: gameState.gold ?? 150,
       level: gameState.level ?? 1,
     };
-
-    const serializedPayload = JSON.stringify(payload);
     const serializedMeta = JSON.stringify(meta);
 
     const runSave = async () => {
@@ -1713,19 +2059,18 @@ export class WorldState {
         await activeMigrationPromise;
       }
 
-      let dataToStore = serializedPayload;
+      let dataToStore = uncompressedBinStr;
       if (typeof CompressionStream === 'function') {
         try {
-          const compressed = await WorldState._gzipToUtf16(serializedPayload);
-          if (compressed.length < serializedPayload.length) {
+          const compressed = await WorldState._gzipBytesToUtf16(rawBin);
+          if (compressed.length < uncompressedBinStr.length) {
             dataToStore = compressed;
           }
         } catch (err) {
-          console.warn('Gzip compression failed, falling back to plain v4 JSON:', err);
+          console.warn('Gzip binary compression failed, falling back to uncompressed bin1:', err);
         }
       }
 
-      // Read rollback snapshot inside the queue so it reflects the latest committed save
       const prevPayload = localStorage.getItem(slotKey);
       const prevMeta = localStorage.getItem(metaKey);
 
@@ -1746,7 +2091,7 @@ export class WorldState {
           // Ignore rollback errors
         }
         console.warn(
-          `Failed to save slot ${slotIdx + 1} (${dataToStore.length} chars, raw ${serializedPayload.length} chars) to localStorage:`,
+          `Failed to save slot ${slotIdx + 1} (${dataToStore.length} chars, raw binary ${rawBin.length} bytes) to localStorage:`,
           err
         );
         return false;
@@ -1772,6 +2117,33 @@ export class WorldState {
     const raw = localStorage.getItem(WorldState.slotKey(slotIdx));
     if (!raw) return null;
     try {
+      if (raw.startsWith(GZIP3_PREFIX) || raw.startsWith(BIN1_PREFIX)) {
+        let binBytes;
+        if (raw.startsWith(GZIP3_PREFIX)) {
+          if (typeof DecompressionStream !== 'function') {
+            console.warn('Browser does not support DecompressionStream to read gzipped save.');
+            return null;
+          }
+          binBytes = await WorldState._gunzipBytesFromUtf16(raw);
+        } else {
+          binBytes = WorldState._decodeBytesFromUtf16(raw);
+        }
+
+        const decoded = this._decodeWorldBinaryV5(binBytes);
+        if (!decoded) return null;
+
+        this.setSize(decoded.size);
+        this.tiles = decoded.tiles;
+
+        let nextUid = 1;
+        this.droppedItems = decoded.droppedItems.map((d) => ({ ...d, uid: nextUid++ }));
+        for (const t of decoded.tiles) {
+          if (t.crop) t.crop.cropUid = nextUid++;
+        }
+        this.nextUid = nextUid;
+        return decoded.gameState;
+      }
+
       let jsonText = raw;
       if (raw.startsWith(GZIP2_PREFIX)) {
         if (typeof DecompressionStream !== 'function') {

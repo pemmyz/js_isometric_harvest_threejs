@@ -31,6 +31,8 @@ export class UIManager {
     this.onManualSave = null;
     this.onOptionsChange = null;
     this.onDevModeToggle = null;
+    this.onDevTeleport = null;
+    this.onDevAction = null;
     this.onResetAllSettings = null;
     this.onDeleteSavesAndSettings = null;
     this.onDeleteFilesAndSettings = null;
@@ -75,23 +77,83 @@ export class UIManager {
     }
 
     document.getElementById('btn-dev-mode')?.addEventListener('click', () => {
-      const devActive = Boolean(
-        this.options?.devFreeMoney &&
-        this.options?.devNoTired &&
-        this.options?.devUnlimitedSeeds
-      );
-      if (devActive) {
-        if (this.onDevModeToggle) this.onDevModeToggle(false);
+      this.toggleDevModal();
+    });
+
+    document.getElementById('btn-dev-enable-all')?.addEventListener('click', () => {
+      if (this.onDevModeToggle) this.onDevModeToggle(true);
+      this.renderDevModal();
+    });
+
+    document.getElementById('btn-dev-disable-all')?.addEventListener('click', () => {
+      if (this.onDevModeToggle) this.onDevModeToggle(false);
+      this.renderDevModal();
+    });
+
+    document.querySelectorAll('[data-dev-opt]').forEach((cb) => {
+      cb.addEventListener('change', (e) => {
+        this.options[cb.dataset.devOpt] = e.target.checked;
+        if (this.onOptionsChange) this.onOptionsChange(this.options);
+        this.renderDevModal();
+      });
+    });
+
+    document.getElementById('btn-dev-gold')?.addEventListener('click', () => {
+      if (this.onDevAction) this.onDevAction('gold');
+    });
+    document.getElementById('btn-dev-max-tools')?.addEventListener('click', () => {
+      if (this.onDevAction) this.onDevAction('maxTools');
+    });
+    document.getElementById('btn-dev-refill')?.addEventListener('click', () => {
+      if (this.onDevAction) this.onDevAction('refill');
+    });
+    document.getElementById('btn-dev-rain')?.addEventListener('click', () => {
+      if (this.onDevAction) this.onDevAction('rain');
+    });
+    document.getElementById('btn-dev-tp-p2')?.addEventListener('click', () => {
+      if (this.onDevAction) this.onDevAction('tpP2');
+    });
+
+    document.querySelectorAll('[data-dev-tp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const w = this.systems.world;
+        const kind = btn.dataset.devTp;
+        let gx = w.spawnPos.gx;
+        let gz = w.spawnPos.gz;
+        if (kind === 'cabin') {
+          gx = w.cabinOrigin.gx;
+          gz = w.cabinOrigin.gz + 2;
+        } else if (kind === 'bin') {
+          gx = w.binPos.gx;
+          gz = w.binPos.gz + 1;
+        } else if (kind === 'pond') {
+          gx = Math.max(0, w.pondCenter.gx - 3);
+          gz = w.pondCenter.gz;
+        }
+        if (this.onDevTeleport) this.onDevTeleport(gx, gz);
+      });
+    });
+
+    const tpGridBtn = document.getElementById('btn-dev-tp-grid');
+    const tpGxInput = document.getElementById('dev-tp-gx');
+    const tpGzInput = document.getElementById('dev-tp-gz');
+    const triggerGridTp = () => {
+      const gx = parseInt(tpGxInput?.value, 10);
+      const gz = parseInt(tpGzInput?.value, 10);
+      if (!Number.isFinite(gx) || !Number.isFinite(gz)) {
+        this.toast('Enter valid GX and GZ coordinates.', 'warn');
         return;
       }
-      this.openConfirm(
-        'Do you want to enable dev mode?',
-        () => {
-          if (this.onDevModeToggle) this.onDevModeToggle(true);
-        },
-        '🛠️ Enable Dev Mode',
-        '🛠️ Enable Dev Mode'
-      );
+      if (this.onDevTeleport) this.onDevTeleport(gx, gz);
+    };
+    tpGridBtn?.addEventListener('click', triggerGridTp);
+    [tpGxInput, tpGzInput].forEach((inp) => {
+      inp?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          triggerGridTp();
+        }
+      });
     });
 
     const fsBtn = document.getElementById('btn-fullscreen');
@@ -487,6 +549,7 @@ export class UIManager {
       !document.getElementById('sleep-modal').classList.contains('hidden') ||
       !document.getElementById('pause-modal')?.classList.contains('hidden') ||
       !document.getElementById('coop-modal')?.classList.contains('hidden') ||
+      !document.getElementById('dev-modal')?.classList.contains('hidden') ||
       !document.getElementById('options-modal').classList.contains('hidden') ||
       !document.getElementById('confirm-modal').classList.contains('hidden') ||
       !document.getElementById('title-screen').classList.contains('hidden')
@@ -499,6 +562,7 @@ export class UIManager {
     document.getElementById('sleep-modal').classList.add('hidden');
     document.getElementById('pause-modal')?.classList.add('hidden');
     document.getElementById('coop-modal')?.classList.add('hidden');
+    document.getElementById('dev-modal')?.classList.add('hidden');
     document.getElementById('options-modal').classList.add('hidden');
     document.getElementById('confirm-modal').classList.add('hidden');
   }
@@ -550,6 +614,53 @@ export class UIManager {
     const willOpen = modal.classList.contains('hidden');
     this.closeAllModals();
     if (willOpen) modal.classList.remove('hidden');
+  }
+
+  toggleDevModal() {
+    const modal = document.getElementById('dev-modal');
+    if (!modal) return;
+    const willOpen = modal.classList.contains('hidden');
+    this.closeAllModals();
+    if (willOpen) {
+      modal.classList.remove('hidden');
+      this.renderDevModal();
+    }
+  }
+
+  renderDevModal() {
+    const maxCoord = (this.systems.world?.size || BASE_WORLD_SIZE) - 1;
+    const devActive = Boolean(
+      this.options?.devFreeMoney &&
+      this.options?.devNoTired &&
+      this.options?.devUnlimitedSeeds
+    );
+    const statusEl = document.getElementById('dev-modal-status');
+    if (statusEl) {
+      statusEl.textContent = devActive ? 'DEV ON' : 'DEV OFF';
+    }
+
+    document.querySelectorAll('[data-dev-opt]').forEach((cb) => {
+      cb.checked = Boolean(this.options[cb.dataset.devOpt]);
+    });
+
+    const gxInput = document.getElementById('dev-tp-gx');
+    const gzInput = document.getElementById('dev-tp-gz');
+    if (gxInput) gxInput.max = String(maxCoord);
+    if (gzInput) gzInput.max = String(maxCoord);
+
+    const pos = this.systems.getPlayerState ? this.systems.getPlayerState() : null;
+    if (pos) {
+      const half = (this.systems.world?.size || BASE_WORLD_SIZE) / 2;
+      const curGx = Math.floor(pos.wx + half);
+      const curGz = Math.floor(pos.wz + half);
+      const posEl = document.getElementById('dev-current-pos');
+      if (posEl) posEl.textContent = `Current: (${curGx}, ${curGz}) • Max: ${maxCoord}`;
+      if (gxInput && document.activeElement !== gxInput) gxInput.value = String(curGx);
+      if (gzInput && document.activeElement !== gzInput) gzInput.value = String(curGz);
+    }
+
+    const p2Btn = document.getElementById('btn-dev-tp-p2');
+    if (p2Btn) p2Btn.classList.toggle('hidden', !this.options.coopMode);
   }
 
   setCoopName(name) {
@@ -786,6 +897,8 @@ export class UIManager {
       devBtn.classList.toggle('active', devActive);
       devBtn.textContent = devActive ? '🛠️ Dev ON' : '🛠️ Dev';
     }
+
+    document.getElementById('btn-mob-run')?.classList.toggle('active', Boolean(this.options.runToggle));
 
     document.getElementById('day-text').textContent = `Day ${s.day}`;
     document.getElementById('time-text').textContent = s.getFormattedTime();

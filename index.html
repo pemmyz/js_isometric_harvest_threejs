@@ -262,7 +262,7 @@
         <div class="hud-actions">
           <button id="btn-inventory" class="retro-btn small" title="Inventory (I / Tab)">🎒 Bag</button>
           <button id="btn-shop" class="retro-btn small" title="Merchant & Upgrades (B)">🏪 Shop</button>
-          <button id="btn-dev-mode" class="retro-btn small" title="Toggle Dev Mode">🛠️ Dev</button>
+          <button id="btn-dev-mode" class="retro-btn small" title="Open Dev Menu">🛠️ Dev</button>
           <button id="btn-coop" class="retro-btn small" title="Online Co-op Lobby & QR">🌐</button>
           <button id="btn-stats" class="retro-btn small" title="Session Stats" aria-expanded="false" aria-controls="stats-panel">📊 Stats</button>
           <button id="btn-options" class="retro-btn small" title="Performance & Options (O)">⚙️</button>
@@ -455,6 +455,67 @@
             <button type="button" id="btn-coop-chat-send" class="retro-btn small primary">Send</button>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Developer Menu Modal -->
+  <div id="dev-modal" class="modal hidden" role="dialog" aria-label="Developer Menu">
+    <div class="modal-window">
+      <div class="modal-header">
+        <h2>🛠️ Developer Menu</h2>
+        <span id="dev-modal-status" class="sub-info">DEV OFF</span>
+        <button class="close-btn" data-close="dev-modal">✕</button>
+      </div>
+      <div class="modal-body dev-modal-body">
+        <div class="dev-section">
+          <div class="dev-section-title">Dev Cheats &amp; Tools</div>
+          <div class="dev-master-actions">
+            <button id="btn-dev-enable-all" class="retro-btn small primary" type="button">⚡ Enable All Dev Cheats + Bot</button>
+            <button id="btn-dev-disable-all" class="retro-btn small danger" type="button">✖ Disable All Dev Cheats</button>
+          </div>
+          <div class="dev-checks">
+            <label class="bot-setting-row">
+              <span>💰 Free Everything (Shop &amp; Upgrades)</span>
+              <input type="checkbox" data-dev-opt="devFreeMoney" />
+            </label>
+            <label class="bot-setting-row">
+              <span>⚡ Never Tired (Infinite Energy)</span>
+              <input type="checkbox" data-dev-opt="devNoTired" />
+            </label>
+            <label class="bot-setting-row">
+              <span>🌱 Unlimited Seeds</span>
+              <input type="checkbox" data-dev-opt="devUnlimitedSeeds" />
+            </label>
+          </div>
+          <div class="dev-quick-grid">
+            <button id="btn-dev-gold" class="retro-btn small" type="button">🪙 +1,000 G</button>
+            <button id="btn-dev-max-tools" class="retro-btn small" type="button">⚒️ Max All Tools</button>
+            <button id="btn-dev-refill" class="retro-btn small" type="button">💧 Refill HP/EN/Water</button>
+            <button id="btn-dev-rain" class="retro-btn small" type="button">🌧️ Toggle Rain</button>
+          </div>
+        </div>
+
+        <div class="dev-section">
+          <div class="dev-section-title">
+            🧭 Teleport <span id="dev-current-pos" class="sub-info" style="color:var(--ink-muted)">Current: (0, 0)</span>
+          </div>
+          <div class="dev-quick-grid">
+            <button class="retro-btn small" type="button" data-dev-tp="cabin">🏡 Cabin</button>
+            <button class="retro-btn small" type="button" data-dev-tp="bin">🏪 Merchant</button>
+            <button class="retro-btn small" type="button" data-dev-tp="pond">💧 Pond</button>
+            <button class="retro-btn small" type="button" data-dev-tp="spawn">🌱 Spawn</button>
+            <button id="btn-dev-tp-p2" class="retro-btn small" type="button">👥 P2 to P1</button>
+          </div>
+          <div class="dev-tp-row">
+            <label class="dev-coord-label">GX <input id="dev-tp-gx" class="retro-input dev-coord-input" type="number" min="0" value="36" /></label>
+            <label class="dev-coord-label">GZ <input id="dev-tp-gz" class="retro-input dev-coord-input" type="number" min="0" value="35" /></label>
+            <button id="btn-dev-tp-grid" class="retro-btn small primary" type="button">🧭 Teleport to Grid</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" style="padding: 0 16px 14px;">
+        <button class="retro-btn primary" data-close="dev-modal">Done</button>
       </div>
     </div>
   </div>

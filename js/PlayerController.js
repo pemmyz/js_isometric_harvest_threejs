@@ -263,6 +263,56 @@ export class PlayerController {
     return this.p2Bot.goHome();
   }
 
+  teleportToGrid(gx, gz) {
+    const maxCoord = this.world.size - 1;
+    const clampedX = Math.max(0, Math.min(maxCoord, Math.round(gx)));
+    const clampedZ = Math.max(0, Math.min(maxCoord, Math.round(gz)));
+
+    let dest = null;
+    if (this.world.isWalkable(clampedX, clampedZ)) {
+      dest = { gx: clampedX, gz: clampedZ };
+    } else {
+      for (let r = 1; r <= 8 && !dest; r++) {
+        for (let dz = -r; dz <= r && !dest; dz++) {
+          for (let dx = -r; dx <= r; dx++) {
+            const tx = clampedX + dx;
+            const tz = clampedZ + dz;
+            if (this.world.inBounds(tx, tz) && this.world.isWalkable(tx, tz)) {
+              dest = { gx: tx, gz: tz };
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    if (!dest) return { ok: false };
+
+    if (this.inInterior) {
+      this.exitInterior();
+    }
+
+    const wp = this.sceneWorld.gridToWorld(dest.gx, dest.gz);
+    this.wx = wp.x;
+    this.wz = wp.z;
+    this.outdoorReturn = { wx: wp.x, wz: wp.z };
+    this.path = [];
+    this.moveTarget = null;
+    this.lastClickedTile = null;
+    this.bot.clearReturnPos();
+    this.bot.goHomeRequested = false;
+    this.sceneWorld.setWalkMarker(0, 0, false);
+    this.sceneWorld.setFocusTile(0, 0, false);
+    this.sceneWorld.updatePlayerVisual(this.wx, this.wz, this.dir, 'idle', 0);
+
+    return {
+      ok: true,
+      gx: dest.gx,
+      gz: dest.gz,
+      adjusted: dest.gx !== clampedX || dest.gz !== clampedZ,
+    };
+  }
+
   exportLocation() {
     return {
       wx: this.wx,
@@ -852,8 +902,11 @@ export class PlayerController {
     if (this.keys.has('KeyW') || (useArrowsForP1 && this.keys.has('ArrowUp'))) screenY -= 1;
     if (this.keys.has('KeyS') || (useArrowsForP1 && this.keys.has('ArrowDown'))) screenY += 1;
 
-    let running = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.mobileRun;
-    if (pad && pad.buttons[2]?.pressed) running = true;
+    const shiftHeld =
+      this.keys.has('ShiftLeft') ||
+      this.keys.has('ShiftRight') ||
+      Boolean(pad && pad.buttons[2]?.pressed);
+    const running = Boolean(this.options.runToggle) || this.mobileRun || shiftHeld;
 
     let moveX = screenX + screenY;
     let moveZ = -screenX + screenY;
@@ -1228,7 +1281,7 @@ export class PlayerController {
         }
       }
 
-      if (Math.abs(sx) >= Math.abs(sy)) this.p2.dir = sx > 0 ? 3 : 1;
+      if (Math.abs(sx) >= Math.abs(sy)) this.dir = sx > 0 ? 3 : 1;
       else this.p2.dir = sy > 0 ? 0 : 2;
       this.p2.animName = 'walk';
     } else {

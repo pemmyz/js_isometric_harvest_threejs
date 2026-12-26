@@ -69,6 +69,7 @@ export class SceneWorld {
     this.player2Group = null;
     this.player2Sprite = null;
     this.player2OutlineSprite = null;
+    this.player2Shadow = null;
     this.player2Tex = null;
     this.player2OutlineTex = null;
 
@@ -105,12 +106,17 @@ export class SceneWorld {
   applyOptions(newOptions) {
     const needsRebuild =
       this.options.lowPolyGeometry !== newOptions.lowPolyGeometry ||
-      this.options.staticMatrixCache !== newOptions.staticMatrixCache;
-    const needsShadowUpdate = this.options.fastShadowMap !== newOptions.fastShadowMap;
+      this.options.staticMatrixCache !== newOptions.staticMatrixCache ||
+      this.options.pixelTrees !== newOptions.pixelTrees ||
+      this.options.disableShadows !== newOptions.disableShadows;
+    const needsShadowUpdate =
+      this.options.fastShadowMap !== newOptions.fastShadowMap ||
+      this.options.disableShadows !== newOptions.disableShadows;
 
     this.options = { ...DEFAULT_OPTIONS, ...newOptions };
 
     if (needsShadowUpdate && this.sunLight) {
+      this.sunLight.castShadow = !this.options.disableShadows;
       const sz = this.options.fastShadowMap ? 1024 : 2048;
       const d = this.options.fastShadowMap ? 13.5 : 24;
       if (this.sunLight.shadow.mapSize.width !== sz) {
@@ -125,6 +131,26 @@ export class SceneWorld {
       this.sunLight.shadow.camera.top = d;
       this.sunLight.shadow.camera.bottom = -d;
       this.sunLight.shadow.camera.updateProjectionMatrix();
+    }
+
+    if (this.playerShadow) this.playerShadow.visible = !this.options.disableShadows;
+    if (this.player2Shadow) this.player2Shadow.visible = !this.options.disableShadows;
+    if (this.pondShimmerMesh) {
+      this.pondShimmerMesh.visible = !this.inInterior && !this.options.disableExtraLights;
+    }
+    if (this.cabinLight) {
+      this.cabinLight.visible = !this.inInterior && !this.options.disableExtraLights;
+    }
+    for (const light of this.lanternLights.values()) {
+      light.visible = !this.inInterior && !this.options.disableExtraLights;
+    }
+
+    if (this.options.disableWeatherEffects) {
+      for (const p of this.particles) {
+        p.mesh.visible = false;
+        this.particlePool.push(p.mesh);
+      }
+      this.particles.length = 0;
     }
 
     if (!this.options.chunkCulling && !this.inInterior) {
@@ -148,7 +174,7 @@ export class SceneWorld {
 
     this.sunLight = new THREE.DirectionalLight(0xfff1d6, 1.45);
     this.sunLight.position.set(22, 34, 18);
-    this.sunLight.castShadow = true;
+    this.sunLight.castShadow = !this.options.disableShadows;
     this.sunLight.shadow.mapSize.set(sz, sz);
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
@@ -304,6 +330,7 @@ export class SceneWorld {
     });
     this.pondShimmerMesh = new THREE.Mesh(ringGeo, ringMat);
     this.pondShimmerMesh.position.set(pondWorld.x, 0.012, pondWorld.z);
+    this.pondShimmerMesh.visible = !this.options.disableExtraLights;
     this.pondShimmerMesh.updateMatrix();
     this.pondShimmerMesh.matrixAutoUpdate = false;
     this.scene.add(this.pondShimmerMesh);
@@ -437,6 +464,7 @@ export class SceneWorld {
 
     this.cabinLight = new THREE.PointLight(0xffb44d, 0, 8);
     this.cabinLight.position.set(pos.x + 0.5, 1.4, pos.z + 1.5);
+    this.cabinLight.visible = !this.options.disableExtraLights;
     this.scene.add(this.cabinLight);
     this.scene.add(cabin);
     this._freezeMatrix(cabin);
@@ -592,10 +620,10 @@ export class SceneWorld {
     this.inInterior = active;
     this.interiorGroup.visible = active;
     this.groundGroup.visible = !active;
-    this.pondShimmerMesh.visible = !active;
+    this.pondShimmerMesh.visible = !active && !this.options.disableExtraLights;
     if (this.outdoorCabinGroup) this.outdoorCabinGroup.visible = !active;
     if (this.outdoorBinGroup) this.outdoorBinGroup.visible = !active;
-    this.cabinLight.visible = !active;
+    this.cabinLight.visible = !active && !this.options.disableExtraLights;
 
     for (const grp of this.chunkGroups.values()) {
       grp.visible = !active;
@@ -604,7 +632,7 @@ export class SceneWorld {
       mesh.visible = !active;
     }
     for (const light of this.lanternLights.values()) {
-      light.visible = !active;
+      light.visible = !active && !this.options.disableExtraLights;
     }
     if (active) {
       this.setHoverTiles([]);
@@ -624,6 +652,7 @@ export class SceneWorld {
       new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.32 })
     );
     this.playerShadow.position.y = 0.02;
+    this.playerShadow.visible = !this.options.disableShadows;
     this.playerGroup.add(this.playerShadow);
 
     this.playerTex = this.atlas.getPlayerSpriteSheet();
@@ -690,6 +719,8 @@ export class SceneWorld {
       new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.32 })
     );
     shadow.position.y = 0.02;
+    shadow.visible = !this.options.disableShadows;
+    this.player2Shadow = shadow;
     this.player2Group.add(shadow);
 
     this.player2Tex = this.atlas.getPlayerSpriteSheet().clone();
@@ -875,7 +906,7 @@ export class SceneWorld {
       const pcx = Math.floor(fg.gx / this.chunkSize);
       const pcz = Math.floor(fg.gz / this.chunkSize);
       const maxC = Math.ceil(this.world.size / this.chunkSize) - 1;
-      const r = 8;
+      const r = this.options.reduceViewDistance ? 5 : 8;
       for (let cz = Math.max(0, pcz - r); cz <= Math.min(maxC, pcz + r); cz++) {
         for (let cx = Math.max(0, pcx - r); cx <= Math.min(maxC, pcx + r); cx++) {
           this._buildChunk(cx, cz);
@@ -954,26 +985,32 @@ export class SceneWorld {
     const def = TREE_TYPES[tree.type];
     const group = new THREE.Group();
     const s = def.scale;
+    const pix = Boolean(this.options.pixelTrees);
+    const castSh = !this.options.disableShadows && !this.options.lowPolyGeometry;
     const segs = this.options.lowPolyGeometry ? 5 : 7;
 
     if (tree.isStump) {
-      const stumpMat = this._getMat(`stump_bark_${def.bark}`, () =>
-        this._applyStencil(new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('bark', def.bark) }), 1)
+      const stumpMat = this._getMat(`${pix ? 'stump_pix_' : 'stump_bark_'}${def.bark}`, () =>
+        this._applyStencil(new THREE.MeshLambertMaterial({
+          map: this.atlas.getMaterialTexture(pix ? 'bark_pixel' : 'bark', def.bark),
+        }), 1)
       );
-      const stump = new THREE.Mesh(
-        this._getGeo(`stump_${segs}`, () => new THREE.CylinderGeometry(0.2, 0.28, 0.42, segs)),
-        stumpMat
-      );
+      const stumpGeo = pix
+        ? this._getGeo('stump_pix_geo', () => new THREE.BoxGeometry(0.42, 0.42, 0.42))
+        : this._getGeo(`stump_${segs}`, () => new THREE.CylinderGeometry(0.2, 0.28, 0.42, segs));
+      const stump = new THREE.Mesh(stumpGeo, stumpMat);
       stump.scale.set(s, 1, s);
       stump.position.y = 0.21;
-      stump.castShadow = !this.options.lowPolyGeometry;
-      stump.receiveShadow = true;
+      stump.castShadow = castSh;
+      stump.receiveShadow = !this.options.disableShadows;
       group.add(stump);
       return group;
     }
 
-    const barkMat = this._getMat(`bark_${def.bark}`, () =>
-      this._applyStencil(new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('bark', def.bark) }), 1)
+    const barkMat = this._getMat(`${pix ? 'bark_pix_' : 'bark_'}${def.bark}`, () =>
+      this._applyStencil(new THREE.MeshLambertMaterial({
+        map: this.atlas.getMaterialTexture(pix ? 'bark_pixel' : 'bark', def.bark),
+      }), 1)
     );
 
     let leafColor = def.leaf;
@@ -984,20 +1021,60 @@ export class SceneWorld {
       leafColor = tree.type === 'golden' ? '#e6c665' : '#4a7a68';
     }
 
-    const leafMat = this._getMat(`leaf_${leafColor}`, () =>
-      this._applyStencil(new THREE.MeshLambertMaterial({ map: this.atlas.getMaterialTexture('foliage', leafColor) }), 1)
+    const leafMat = this._getMat(`${pix ? 'leaf_pix_' : 'leaf_'}${leafColor}`, () =>
+      this._applyStencil(new THREE.MeshLambertMaterial({
+        map: this.atlas.getMaterialTexture(pix ? 'foliage_pixel' : 'foliage', leafColor),
+      }), 1)
     );
 
     const trunkH = 0.9 * s;
-    const trunk = new THREE.Mesh(
-      this._getGeo(`trunk_${segs}`, () => new THREE.CylinderGeometry(0.14, 0.22, 0.9, segs)),
-      barkMat
-    );
+    const trunkGeo = pix
+      ? this._getGeo('trunk_pix_geo', () => new THREE.BoxGeometry(0.32, 0.9, 0.32))
+      : this._getGeo(`trunk_${segs}`, () => new THREE.CylinderGeometry(0.14, 0.22, 0.9, segs));
+    const trunk = new THREE.Mesh(trunkGeo, barkMat);
     trunk.scale.set(s, s, s);
     trunk.position.y = trunkH / 2;
-    trunk.castShadow = true;
-    trunk.receiveShadow = true;
+    trunk.castShadow = !this.options.disableShadows;
+    trunk.receiveShadow = !this.options.disableShadows;
     group.add(trunk);
+
+    if (pix) {
+      if (tree.type === 'pine') {
+        const tiers = [
+          [1.22, 0.56, 1.22, trunkH * 0.78],
+          [0.86, 0.54, 0.86, trunkH * 1.28],
+          [0.48, 0.48, 0.48, trunkH * 1.72],
+        ];
+        for (let i = 0; i < tiers.length; i++) {
+          const [w, h, d, y] = tiers[i];
+          const b = new THREE.Mesh(
+            this._getGeo(`pix_pine_${i}`, () => new THREE.BoxGeometry(w, h, d)),
+            leafMat
+          );
+          b.scale.set(s, s, s);
+          b.position.y = y;
+          b.castShadow = !this.options.disableShadows;
+          group.add(b);
+        }
+      } else {
+        const base = new THREE.Mesh(
+          this._getGeo('pix_crown_1', () => new THREE.BoxGeometry(1.16, 0.78, 1.16)),
+          leafMat
+        );
+        base.scale.set(s, s, s);
+        base.position.y = trunkH + 0.36 * s;
+        base.castShadow = !this.options.disableShadows;
+        const top = new THREE.Mesh(
+          this._getGeo('pix_crown_2', () => new THREE.BoxGeometry(0.76, 0.42, 0.76)),
+          leafMat
+        );
+        top.scale.set(s, s, s);
+        top.position.y = trunkH + 0.86 * s;
+        top.castShadow = castSh;
+        group.add(base, top);
+      }
+      return group;
+    }
 
     if (tree.type === 'pine') {
       const cones = this.options.lowPolyGeometry ? 2 : 3;
@@ -1008,7 +1085,7 @@ export class SceneWorld {
         );
         cone.scale.set(s, s, s);
         cone.position.y = trunkH * 0.8 + i * (this.options.lowPolyGeometry ? 0.72 : 0.55) * s;
-        cone.castShadow = true;
+        cone.castShadow = !this.options.disableShadows;
         group.add(cone);
       }
     } else {
@@ -1018,7 +1095,7 @@ export class SceneWorld {
       );
       crown1.scale.set(s, s, s);
       crown1.position.y = trunkH + 0.45 * s;
-      crown1.castShadow = true;
+      crown1.castShadow = !this.options.disableShadows;
       group.add(crown1);
 
       if (!this.options.lowPolyGeometry) {
@@ -1028,7 +1105,7 @@ export class SceneWorld {
         );
         crown2.scale.set(s, s, s);
         crown2.position.set(0.24 * s, trunkH + 0.72 * s, -0.15 * s);
-        crown2.castShadow = true;
+        crown2.castShadow = !this.options.disableShadows;
         group.add(crown2);
       }
     }
@@ -1047,8 +1124,8 @@ export class SceneWorld {
     mesh.scale.set(def.scale * 1.1, def.scale * 0.82, def.scale);
     mesh.position.y = def.scale * 0.34;
     mesh.rotation.y = (rock.hp * 1.7) % (Math.PI * 2);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    mesh.castShadow = !this.options.disableShadows;
+    mesh.receiveShadow = !this.options.disableShadows;
     return mesh;
   }
 
@@ -1103,7 +1180,7 @@ export class SceneWorld {
       );
       mesh.scale.set(1.15, 0.78, 1.15);
       mesh.position.y = 0.22;
-      mesh.castShadow = !this.options.lowPolyGeometry;
+      mesh.castShadow = !this.options.disableShadows && !this.options.lowPolyGeometry;
       return mesh;
     }
 
@@ -1153,10 +1230,10 @@ export class SceneWorld {
       const railGeo = this._getGeo('f_rail', () => new THREE.BoxGeometry(0.96, 0.11, 0.08));
       const p1 = new THREE.Mesh(postGeo, mat);
       p1.position.set(-0.32, 0.36, 0);
-      p1.castShadow = true;
+      p1.castShadow = !this.options.disableShadows;
       const p2 = new THREE.Mesh(postGeo, mat);
       p2.position.set(0.32, 0.36, 0);
-      p2.castShadow = true;
+      p2.castShadow = !this.options.disableShadows;
       const rail1 = new THREE.Mesh(railGeo, mat);
       rail1.position.set(0, 0.52, 0);
       const rail2 = new THREE.Mesh(railGeo, mat);
@@ -1172,7 +1249,7 @@ export class SceneWorld {
         this._getMat('l_post_mat', () => this._applyStencil(new THREE.MeshLambertMaterial({ color: '#453224' }), 1))
       );
       post.position.y = 0.425;
-      post.castShadow = true;
+      post.castShadow = !this.options.disableShadows;
       const lamp = new THREE.Mesh(
         this._getGeo('l_lamp', () => new THREE.BoxGeometry(0.24, 0.28, 0.24)),
         this._getMat('l_lamp_mat', () => this._applyStencil(new THREE.MeshBasicMaterial({ color: '#ffdf75' }), 1))
@@ -1182,7 +1259,7 @@ export class SceneWorld {
 
       const light = new THREE.PointLight(0xffba52, 1.4, 7.5);
       light.position.set(pos.x, 1.1, pos.z);
-      light.visible = !this.inInterior;
+      light.visible = !this.inInterior && !this.options.disableExtraLights;
       this.scene.add(light);
       this.lanternLights.set(idx, light);
       return group;
@@ -1223,7 +1300,7 @@ export class SceneWorld {
       const mat = this._getMat(`drop_${color}`, () => new THREE.MeshLambertMaterial({ color }));
       const mesh = new THREE.Mesh(this.tileGeo, mat);
       mesh.scale.set(...scale);
-      mesh.castShadow = !this.options.lowPolyGeometry;
+      mesh.castShadow = !this.options.disableShadows && !this.options.lowPolyGeometry;
       mesh.visible = !this.inInterior;
       const wp = this.gridToWorld(drop.gx, drop.gz);
       mesh.position.set(wp.x, 0.22, wp.z);
@@ -1233,6 +1310,7 @@ export class SceneWorld {
   }
 
   spawnParticles(gx, gz, colorHex, count = 8, speed = 2.5, yStart = 0.45) {
+    if (this.options.disableWeatherEffects) return;
     if (this.options.particleLimitOpt && this.particles.length >= 55) return;
 
     const p = this.gridToWorld(gx, gz);
@@ -1368,11 +1446,13 @@ export class SceneWorld {
       this.scene.background = new THREE.Color(bgHex);
     }
 
-    const lampGlow = nightFactor > 0.25 ? nightFactor * 1.8 : 0;
-    this.cabinLight.intensity = lampGlow;
     this.windowMat.color.setHex(nightFactor > 0.25 ? 0xffcf66 : 0x455a64);
-    for (const light of this.lanternLights.values()) {
-      light.intensity = nightFactor > 0.25 ? 1.7 : 0.2;
+    if (!this.options.disableExtraLights) {
+      const lampGlow = nightFactor > 0.25 ? nightFactor * 1.8 : 0;
+      this.cabinLight.intensity = lampGlow;
+      for (const light of this.lanternLights.values()) {
+        light.intensity = nightFactor > 0.25 ? 1.7 : 0.2;
+      }
     }
   }
 
@@ -1401,7 +1481,7 @@ export class SceneWorld {
       const halfSpan = this.chunkSize * 0.5;
       const halfWorld = this.world.size / 2;
       const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-      const viewSize = 7.8;
+      const viewSize = this.options.reduceViewDistance ? 5.2 : 7.8;
       const maxCamX = viewSize * aspect + halfSpan * 1.42 + 2.5;
       const minCamY = -(viewSize + halfSpan * 0.85 + 5.1); // extra bottom margin for tall tree crowns
       const maxCamY = viewSize + halfSpan * 0.85 + 2.5;
@@ -1584,6 +1664,8 @@ export class SceneWorld {
         this.thrownStones.splice(i, 1);
       }
     }
+
+    if (this.options.disableWeatherEffects) return;
 
     // Chimney smoke & seasonal weather flakes/leaves
     this.chimneyTimer -= dt;

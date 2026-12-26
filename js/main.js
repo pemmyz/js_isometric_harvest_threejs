@@ -2,7 +2,7 @@
 
 import * as THREE from 'three';
 import { AudioManager } from './AudioManager.js';
-import { BASE_WORLD_SIZE, DEFAULT_BOT_SETTINGS, DEFAULT_OPTIONS } from './Config.js';
+import { BASE_WORLD_SIZE, DEFAULT_BOT_SETTINGS, DEFAULT_OPTIONS, TOOL_TIERS } from './Config.js';
 import { GameSystems } from './GameSystems.js';
 import { NetworkClient } from './NetworkClient.js';
 import { PlayerController } from './PlayerController.js';
@@ -74,14 +74,25 @@ const container = document.getElementById('game-container');
 
 // 1. Three.js Renderer, Scene & Isometric Orthographic Cameras
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: true });
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = !gameOptions.disableShadows;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 container.appendChild(renderer.domElement);
 
 function applyRendererQuality() {
-  renderer.setPixelRatio(gameOptions.pixelScaleOpt ? 1 : Math.min(window.devicePixelRatio, 2));
+  const dpr = gameOptions.retroPixelRender
+    ? 0.55
+    : gameOptions.pixelScaleOpt
+      ? 1
+      : Math.min(window.devicePixelRatio, 2);
+  renderer.setPixelRatio(dpr);
   renderer.setSize(window.innerWidth, window.innerHeight);
+
+  const shadowsOn = !gameOptions.disableShadows;
+  if (renderer.shadowMap.enabled !== shadowsOn) {
+    renderer.shadowMap.enabled = shadowsOn;
+    renderer.shadowMap.needsUpdate = true;
+  }
 }
 applyRendererQuality();
 
@@ -192,6 +203,7 @@ ui.onStatsToggle = (isOpen) => {
 ui.onOptionsChange = (newOpts) => {
   const wasDev = isDevModeActive(gameOptions);
   gameOptions = { ...newOpts };
+  ui.options = { ...gameOptions };
   localStorage.setItem(OPTIONS_KEY, JSON.stringify(gameOptions));
   audio.setMuted(Boolean(gameOptions.soundMuted));
   syncAudioUI();
@@ -206,6 +218,9 @@ ui.onOptionsChange = (newOpts) => {
   syncP2BotMenuUI();
   ui.refreshAll();
   ui.refreshP2HUD(player.p2);
+  if (!document.getElementById('dev-modal')?.classList.contains('hidden')) {
+    ui.renderDevModal();
+  }
 };
 
 ui.onDevModeToggle = (enable) => {
@@ -268,6 +283,69 @@ ui.onDevModeToggle = (enable) => {
   }
 };
 
+ui.onDevTeleport = (gx, gz) => {
+  audio.unlock();
+  const res = player.teleportToGrid(gx, gz);
+  if (!res.ok) {
+    audio.play('error');
+    ui.toast('No walkable tile found near that grid address!', 'warn');
+    return;
+  }
+  camTarget.set(player.wx, 0, player.wz);
+  audio.play('pickup');
+  ui.closeAllModals();
+  ui.refreshHUD();
+  ui.toast(
+    res.adjusted
+      ? `Target blocked — teleported to nearest open tile (${res.gx}, ${res.gz}).`
+      : `Teleported to grid (${res.gx}, ${res.gz})!`,
+    'good'
+  );
+};
+
+ui.onDevAction = (action) => {
+  audio.unlock();
+  if (action === 'gold') {
+    systems.gold += 1000;
+    audio.play('coin');
+    ui.refreshAll();
+    ui.toast('+1,000 G added!', 'good');
+  } else if (action === 'maxTools') {
+    const count = systems.upgradeAllToolsToMax();
+    audio.play('coin');
+    ui.refreshAll();
+    ui.toast(count > 0 ? 'All tools upgraded to max!' : 'Tools are already maxed!', 'good');
+  } else if (action === 'refill') {
+    systems.hp = systems.maxHp;
+    systems.energy = systems.maxEnergy;
+    systems.waterLevel = TOOL_TIERS[systems.toolTiers.watering_can || 1].waterCap;
+    audio.play('water');
+    ui.refreshHUD();
+    ui.toast('HP, Energy, and Watering Can refilled!', 'good');
+  } else if (action === 'rain') {
+    systems.isRaining = !systems.isRaining;
+    const season = systems.getCurrentSeason();
+    sceneWorld.setRaining(systems.isRaining && season.id !== 'winter');
+    if (systems.isRaining && season.id !== 'winter') {
+      worldState.waterAllFarmTiles((t) => {
+        sceneWorld.paintTile(t);
+        if (net.connected) {
+          net.sendWorldEvent({ kind: 'tile_update', tile: worldState.exportTile(t) });
+        }
+      });
+    }
+    ui.refreshHUD();
+    ui.toast(systems.isRaining ? '🌧️ Rain enabled!' : '☀️ Rain cleared!', 'good');
+  } else if (action === 'tpP2') {
+    player.p2.wx = player.wx + 1;
+    player.p2.wz = player.wz;
+    player.p2.path = [];
+    player.p2.moveTarget = null;
+    camTarget2.set(player.p2.wx, 0, player.p2.wz);
+    ui.toast('Teleported Player 2 to Player 1!', 'good');
+  }
+};
+
 function clearStoredSettings() {
   localStorage.removeItem(OPTIONS_KEY);
   localStorage.removeItem(BOT_SETTINGS_KEY);
@@ -280,6 +358,7 @@ function resetAllSettingsToDefault(removeStorage = false) {
   botSettings = { ...DEFAULT_BOT_SETTINGS };
   p2BotSettings = { ...DEFAULT_BOT_SETTINGS };
   ui.options = { ...gameOptions };
+  player.mobileRun = false;
 
   if (removeStorage) {
     clearStoredSettings();
@@ -388,8 +467,13 @@ ui.onMobileAct = () => {
 };
 
 ui.onMobileRunToggle = () => {
-  player.mobileRun = !player.mobileRun;
-  return player.mobileRun;
+  const next = !gameOptions.runToggle;
+  gameOptions = { ...gameOptions, runToggle: next };
+  ui.options = { ...gameOptions };
+  localStorage.setItem(OPTIONS_KEY, JSON.stringify(gameOptions));
+  player.setOptions(gameOptions);
+  ui.refreshHUD();
+  return next;
 };
 
 ui.onQuickSlotClick = (slotIdx) => {

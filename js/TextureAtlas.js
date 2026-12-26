@@ -142,7 +142,23 @@ export class TextureAtlas {
     ctx.fillStyle = primaryHex;
     ctx.fillRect(0, 0, 16, 16);
 
-    if (kind === 'bark') {
+    if (kind === 'bark_pixel') {
+      for (let x = 0; x < 16; x += 2) {
+        for (let y = 0; y < 16; y += 2) {
+          const r = this._hash(x, y, 5);
+          if ((x % 4 === 0 && r > 0.3) || r < 0.18) this._px(ctx, x, y, 'rgba(0,0,0,0.3)', 2, 2);
+          else if (r > 0.82) this._px(ctx, x, y, 'rgba(255,255,255,0.16)', 2, 2);
+        }
+      }
+    } else if (kind === 'foliage_pixel') {
+      for (let y = 0; y < 16; y += 2) {
+        for (let x = 0; x < 16; x += 2) {
+          const r = this._hash(x, y, 19);
+          if (r > 0.68) this._px(ctx, x, y, 'rgba(255,255,255,0.22)', 2, 2);
+          else if (r < 0.28) this._px(ctx, x, y, 'rgba(0,0,0,0.26)', 2, 2);
+        }
+      }
+    } else if (kind === 'bark') {
       for (let x = 0; x < 16; x++) {
         for (let y = 0; y < 16; y++) {
           const r = this._hash(x, y, 5);
