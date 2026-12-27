@@ -2083,3 +2083,103 @@ body.ui-minimal #coop-modal .coop-chat-log {
 .dev-coord-input {
   width: 76px;
 }
+
+/* =========================
+   Expanded Savegame Stats & Sleep Summary
+   ========================= */
+.stats-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sleep-modal-window {
+  width: 640px;
+}
+
+.sleep-stats-summary {
+  margin-top: 10px;
+  max-height: 44vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.expanded-stats-modal-window {
+  width: 820px;
+}
+
+.expanded-stats-body {
+  max-height: 64vh;
+  overflow-y: auto;
+}
+
+.expanded-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.expanded-stats-card {
+  background: rgba(220, 195, 149, 0.85);
+  border: 2px solid var(--wood-light);
+  border-radius: 4px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.expanded-stats-card.full-span {
+  grid-column: 1 / -1;
+}
+
+.expanded-stats-card-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  padding-bottom: 4px;
+  border-bottom: 2px solid rgba(120, 75, 42, 0.4);
+}
+
+.expanded-stats-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.expanded-stats-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(244, 230, 200, 0.72);
+  border: 1px solid rgba(120, 75, 42, 0.45);
+  border-radius: 3px;
+  padding: 3px 7px;
+}
+
+.expanded-stats-row strong {
+  text-align: right;
+  color: var(--wood-dark);
+}
+
+.expanded-stats-sub {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  padding: 2px 4px;
+}
+
+.expanded-stats-empty {
+  font-size: 12px;
+  color: var(--ink-muted);
+  padding: 4px;
+}
+
+@media (max-width: 680px) {
+  .expanded-stats-grid {
+    grid-template-columns: 1fr;
+  }
+}

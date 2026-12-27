@@ -275,7 +275,10 @@
       <div id="stats-panel" class="hud-panel stats-panel hidden" aria-label="Session Stats">
         <div class="stats-panel-header">
           <span>📊 Session Stats</span>
-          <button id="btn-stats-close" class="retro-btn small" type="button" title="Close Stats">✕</button>
+          <div class="stats-header-actions">
+            <button id="btn-expanded-stats" class="retro-btn small" type="button" title="Expanded Savegame Stats">📖 Full</button>
+            <button id="btn-stats-close" class="retro-btn small" type="button" title="Close Stats">✕</button>
+          </div>
         </div>
         <div class="stats-list">
           <div class="stats-row"><span>🎞️ FPS (Cur / Avg)</span><strong id="stat-fps">-- / --</strong></div>
@@ -367,17 +370,33 @@
 
   <!-- Cabin Sleep / Save Modal -->
   <div id="sleep-modal" class="modal hidden" role="dialog" aria-label="Cabin Rest">
-    <div class="modal-window compact">
+    <div class="modal-window sleep-modal-window">
       <div class="modal-header">
         <h2>🏡 Cozy Cabin</h2>
         <button class="close-btn" data-close="sleep-modal">✕</button>
       </div>
       <div class="modal-body">
         <p>Rest until <strong>06:00 AM</strong> tomorrow? Your energy will be restored, watered crops will grow, and your progress will be auto-saved.</p>
+        <div id="sleep-stats-summary" class="sleep-stats-summary"></div>
         <div class="modal-footer">
           <button id="btn-sleep-confirm" class="retro-btn primary">😴 Sleep Until Morning</button>
           <button class="retro-btn" data-close="sleep-modal">Cancel</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Expanded Savegame Stats Modal -->
+  <div id="expanded-stats-modal" class="modal hidden" role="dialog" aria-label="Expanded Homestead &amp; Savegame Stats">
+    <div class="modal-window wide expanded-stats-modal-window">
+      <div class="modal-header">
+        <h2>📖 Expanded Savegame Stats</h2>
+        <span id="expanded-stats-subtitle" class="sub-info">Slot 1</span>
+        <button class="close-btn" data-close="expanded-stats-modal">✕</button>
+      </div>
+      <div id="expanded-stats-content" class="modal-body expanded-stats-body"></div>
+      <div class="modal-footer" style="padding: 0 16px 14px;">
+        <button class="retro-btn primary" data-close="expanded-stats-modal">Close</button>
       </div>
     </div>
   </div>

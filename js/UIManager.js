@@ -7,10 +7,13 @@ import {
   ITEMS,
   MAP_SIZES,
   OPTION_META,
+  ROCK_TYPES,
   SEASONS,
   SHOP_STOCK,
   SLOTS_PER_PAGE,
+  TILE_STATE,
   TOOL_TIERS,
+  TREE_TYPES,
   UPGRADE_RECIPES,
 } from './Config.js';
 import { drawQrCodeToCanvas } from './QrCode.js';
@@ -67,6 +70,9 @@ export class UIManager {
     document.getElementById('btn-coop')?.addEventListener('click', () => this.toggleCoopModal());
     document.getElementById('btn-stats')?.addEventListener('click', () => this.toggleStatsPanel());
     document.getElementById('btn-stats-close')?.addEventListener('click', () => this.toggleStatsPanel(false));
+    document.getElementById('btn-expanded-stats')?.addEventListener('click', () => {
+      this.openExpandedStatsModal();
+    });
     document.getElementById('btn-options').addEventListener('click', () => this.toggleOptions());
 
     const statsPanelEl = document.getElementById('stats-panel');
@@ -423,6 +429,418 @@ export class UIManager {
     );
   }
 
+  isExpandedStatsOpen() {
+    const modal = document.getElementById('expanded-stats-modal');
+    return Boolean(modal && !modal.classList.contains('hidden'));
+  }
+
+  openExpandedStatsModal() {
+    this.toggleStatsPanel(false);
+    this.closeAllModals();
+    document.getElementById('expanded-stats-modal')?.classList.remove('hidden');
+    this.renderExpandedStats();
+  }
+
+  _collectExpandedStats() {
+    const s = this.systems;
+    const w = s.world;
+    const tiles = w?.tiles || [];
+    const size = w?.size || BASE_WORLD_SIZE;
+    const scale = Math.max(1, Math.round(size / BASE_WORLD_SIZE));
+    const slotIdx = w?.activeSlot ?? 0;
+    const slotBytes = WorldState.getSlotSize(slotIdx);
+    const storage = WorldState.getStorageUsage();
+    const season = s.getCurrentSeason();
+    const session = s.sessionStats || {};
+
+    const soil = {
+      untouched: 0,
+      cleared: 0,
+      hoed: 0,
+      planted: 0,
+      watered: 0,
+      growing: 0,
+      mature: 0,
+      harvested: 0,
+      pond: 0,
+      cabin: 0,
+      bin: 0,
+    };
+
+    const crops = {
+      totalPlanted: 0,
+      wateredToday: 0,
+      seeds: 0,
+      growing: 0,
+      ripe: 0,
+      outOfSeason: 0,
+      byType: {},
+    };
+
+    const trees = {
+      totalStanding: 0,
+      totalStumps: 0,
+      byType: {},
+    };
+
+    const rocks = {
+      total: 0,
+      byType: {},
+    };
+
+    const props = { grass: 0, flower: 0, bush: 0, total: 0 };
+    const decor = { fence: 0, lantern: 0, total: 0 };
+
+    for (const tile of tiles) {
+      if (tile.isPond) soil.pond++;
+      else if (tile.isCabin) soil.cabin++;
+      else if (tile.isShippingBin) soil.bin++;
+      else if (tile.state === TILE_STATE.UNTOUCHED) soil.untouched++;
+      else if (tile.state === TILE_STATE.CLEARED) soil.cleared++;
+      else if (tile.state === TILE_STATE.HOED) soil.hoed++;
+      else if (tile.state === TILE_STATE.PLANTED) soil.planted++;
+      else if (tile.state === TILE_STATE.WATERED) soil.watered++;
+      else if (tile.state === TILE_STATE.GROWING) soil.growing++;
+      else if (tile.state === TILE_STATE.MATURE) soil.mature++;
+      else if (tile.state === TILE_STATE.HARVESTED) soil.harvested++;
+
+      if (tile.crop) {
+        const c = tile.crop;
+        const def = CROPS[c.cropId];
+        const inSeason = def ? def.seasons.includes(season.id) && season.id !== 'winter' : false;
+        const isRipe = Boolean(c.fullyGrown || c.stage >= 4);
+        const isWatered = Boolean(c.wateredToday || tile.state === TILE_STATE.WATERED);
+
+        crops.totalPlanted++;
+        if (isWatered) crops.wateredToday++;
+        if (!inSeason) crops.outOfSeason++;
+        if (isRipe) crops.ripe++;
+        else if (c.stage === 0) crops.seeds++;
+        else crops.growing++;
+
+        if (!crops.byType[c.cropId]) {
+          crops.byType[c.cropId] = {
+            cropId: c.cropId,
+            name: def?.name || c.cropId,
+            total: 0,
+            seeds: 0,
+            growing: 0,
+            ripe: 0,
+            watered: 0,
+            inSeason,
+          };
+        }
+        const entry = crops.byType[c.cropId];
+        entry.total++;
+        if (isWatered) entry.watered++;
+        if (isRipe) entry.ripe++;
+        else if (c.stage === 0) entry.seeds++;
+        else entry.growing++;
+      }
+
+      if (tile.tree) {
+        const tType = tile.tree.type;
+        const tName = TREE_TYPES[tType]?.name || tType;
+        if (!trees.byType[tType]) {
+          trees.byType[tType] = { name: tName, standing: 0, stumps: 0 };
+        }
+        if (tile.tree.isStump) {
+          trees.totalStumps++;
+          trees.byType[tType].stumps++;
+        } else {
+          trees.totalStanding++;
+          trees.byType[tType].standing++;
+        }
+      }
+
+      if (tile.rock) {
+        const rType = tile.rock.type;
+        const rName = ROCK_TYPES[rType]?.name || rType;
+        if (!rocks.byType[rType]) {
+          rocks.byType[rType] = { name: rName, count: 0 };
+        }
+        rocks.total++;
+        rocks.byType[rType].count++;
+      }
+
+      if (tile.prop) {
+        if (tile.prop.kind === 'grass') props.grass++;
+        else if (tile.prop.kind === 'flower') props.flower++;
+        else if (tile.prop.kind === 'bush') props.bush++;
+        props.total++;
+      }
+
+      if (tile.decor) {
+        if (tile.decor.kind === 'fence') decor.fence++;
+        else if (tile.decor.kind === 'lantern') decor.lantern++;
+        decor.total++;
+      }
+    }
+
+    const drops = { stacks: 0, totalQty: 0, byItem: {} };
+    for (const d of w?.droppedItems || []) {
+      drops.stacks++;
+      drops.totalQty += d.qty || 1;
+      const name = ITEMS[d.itemId]?.name || d.itemId;
+      drops.byItem[name] = (drops.byItem[name] || 0) + (d.qty || 1);
+    }
+
+    const bag = {
+      usedSlots: s.getUsedSlotsCount(),
+      totalSlots: s.slots.length,
+      resources: {},
+      seeds: {},
+      harvestedCrops: {},
+      supplies: {},
+    };
+    for (const slot of s.slots) {
+      if (!slot) continue;
+      const def = ITEMS[slot.itemId];
+      if (!def || def.type === 'tool') continue;
+      if (def.type === 'resource') {
+        bag.resources[def.name] = (bag.resources[def.name] || 0) + slot.qty;
+      } else if (def.type === 'seed') {
+        bag.seeds[def.name] = (bag.seeds[def.name] || 0) + slot.qty;
+      } else if (def.type === 'crop') {
+        bag.harvestedCrops[def.name] = (bag.harvestedCrops[def.name] || 0) + slot.qty;
+      } else {
+        bag.supplies[def.name] = (bag.supplies[def.name] || 0) + slot.qty;
+      }
+    }
+
+    const pState = s.getPlayerState ? s.getPlayerState() : s.playerPos;
+    let playerLocText = 'Unknown';
+    if (pState && Number.isFinite(pState.wx) && Number.isFinite(pState.wz)) {
+      if (pState.inInterior) {
+        playerLocText = 'Inside Cozy Cabin';
+      } else {
+        const half = size / 2;
+        playerLocText = `Grid (${Math.floor(pState.wx + half)}, ${Math.floor(pState.wz + half)})`;
+      }
+    }
+
+    return {
+      slotIdx,
+      slotBytes,
+      storage,
+      size,
+      scale,
+      totalTiles: tiles.length,
+      season,
+      day: s.day,
+      totalDaysPassed: s.totalDaysPassed,
+      playtime: this.formatPlaytime(s.playtimeSeconds),
+      time: s.getFormattedTime(),
+      weather: season.id === 'winter' ? 'Frosty' : s.isRaining ? '🌧️ Rain' : 'Clear',
+      player: {
+        hp: Math.ceil(s.hp),
+        maxHp: s.maxHp,
+        energy: Math.ceil(s.energy),
+        maxEnergy: s.maxEnergy,
+        gold: s.gold,
+        level: s.level,
+        xp: s.xp,
+        xpNeeded: s.level * 100,
+        location: playerLocText,
+      },
+      tools: {
+        axe: s.toolTiers.axe || 1,
+        pickaxe: s.toolTiers.pickaxe || 1,
+        hoe: s.toolTiers.hoe || 1,
+        watering_can: s.toolTiers.watering_can || 1,
+        waterLevel: s.waterLevel,
+        waterCap: (TOOL_TIERS[s.toolTiers.watering_can || 1] || TOOL_TIERS[1]).waterCap,
+      },
+      soil,
+      crops,
+      trees,
+      rocks,
+      props,
+      decor,
+      drops,
+      bag,
+      session,
+    };
+  }
+
+  _buildStatsCard(title, rows, fullSpan = false, subNote = '') {
+    const card = document.createElement('div');
+    card.className = `expanded-stats-card${fullSpan ? ' full-span' : ''}`;
+
+    const head = document.createElement('div');
+    head.className = 'expanded-stats-card-title';
+    head.textContent = title;
+    card.appendChild(head);
+
+    if (subNote) {
+      const sub = document.createElement('div');
+      sub.className = 'expanded-stats-sub';
+      sub.textContent = subNote;
+      card.appendChild(sub);
+    }
+
+    const list = document.createElement('div');
+    list.className = 'expanded-stats-rows';
+
+    if (!rows || rows.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'expanded-stats-empty';
+      empty.textContent = 'None yet.';
+      list.appendChild(empty);
+    } else {
+      for (const [label, value] of rows) {
+        const row = document.createElement('div');
+        row.className = 'expanded-stats-row';
+        const lbl = document.createElement('span');
+        lbl.textContent = label;
+        const val = document.createElement('strong');
+        val.textContent = String(value);
+        row.append(lbl, val);
+        list.appendChild(row);
+      }
+    }
+
+    card.appendChild(list);
+    return card;
+  }
+
+  _renderExpandedStatsInto(container, stats) {
+    if (!container) return;
+    container.innerHTML = '';
+
+    const grid = document.createElement('div');
+    grid.className = 'expanded-stats-grid';
+
+    // 1. Planted Crops Breakdown (what plants & how many)
+    const cropSummaryRows = [
+      ['🌱 Total Planted Plants', stats.crops.totalPlanted],
+      ['💧 Watered Today', `${stats.crops.wateredToday} / ${stats.crops.totalPlanted}`],
+      ['🌾 Ripe (Ready to Harvest)', stats.crops.ripe],
+      ['🌿 Growing / Seeds', `${stats.crops.growing} growing • ${stats.crops.seeds} seeds`],
+    ];
+    const plantEntries = Object.values(stats.crops.byType).sort((a, b) => b.total - a.total);
+    for (const c of plantEntries) {
+      const seasonTag = c.inSeason ? 'In Season' : 'Out of Season (+1d)';
+      cropSummaryRows.push([
+        `• ${c.name} (${seasonTag})`,
+        `${c.total} planted (${c.ripe} ripe • ${c.watered} watered)`,
+      ]);
+    }
+    grid.appendChild(
+      this._buildStatsCard(
+        '🌱 Planted Crops & Harvest Status',
+        cropSummaryRows,
+        true,
+        plantEntries.length === 0 ? 'No crops are currently planted in the soil.' : ''
+      )
+    );
+
+    // 2. Savegame & Calendar
+    grid.appendChild(
+      this._buildStatsCard('💾 Savegame & Calendar', [
+        ['Save Slot', `Slot ${stats.slotIdx + 1} (${this._formatBytes(stats.slotBytes)})`],
+        ['Map Size', `${stats.scale}x (${stats.size}×${stats.size} • ${stats.totalTiles} tiles)`],
+        ['Season & Day', `${stats.season.icon} ${stats.season.name} Day ${stats.day}`],
+        ['Total Days Passed', `${stats.totalDaysPassed} days`],
+        ['Playtime', stats.playtime],
+        ['Clock & Weather', `${stats.time} • ${stats.weather}`],
+      ])
+    );
+
+    // 3. Farmer & Tools
+    const axeName = (TOOL_TIERS[stats.tools.axe] || TOOL_TIERS[1]).name;
+    const pickName = (TOOL_TIERS[stats.tools.pickaxe] || TOOL_TIERS[1]).name;
+    const hoeName = (TOOL_TIERS[stats.tools.hoe] || TOOL_TIERS[1]).name;
+    const canName = (TOOL_TIERS[stats.tools.watering_can] || TOOL_TIERS[1]).name;
+    grid.appendChild(
+      this._buildStatsCard('🧑‍🌾 Farmer & Tools', [
+        ['Level & XP', `Lv.${stats.player.level} (${stats.player.xp}/${stats.player.xpNeeded} XP)`],
+        ['Health / Energy', `HP ${stats.player.hp}/${stats.player.maxHp} • EN ${stats.player.energy}/${stats.player.maxEnergy}`],
+        ['Gold', `${stats.player.gold} G`],
+        ['Location', stats.player.location],
+        ['Axe / Pickaxe', `${axeName} (T${stats.tools.axe}) / ${pickName} (T${stats.tools.pickaxe})`],
+        ['Hoe / Watering Can', `${hoeName} (T${stats.tools.hoe}) / ${canName} (${stats.tools.waterLevel}/${stats.tools.waterCap})`],
+      ])
+    );
+
+    // 4. Soil & Land Breakdown
+    grid.appendChild(
+      this._buildStatsCard('🟫 Land & Soil Tiles', [
+        ['Untouched Ground', stats.soil.untouched],
+        ['Cleared Ground', stats.soil.cleared],
+        ['Hoed / Harvested Soil', `${stats.soil.hoed} hoed • ${stats.soil.harvested} harvested`],
+        ['Watered Soil', stats.soil.watered],
+        ['Planted / Growing / Mature', `${stats.soil.planted} / ${stats.soil.growing} / ${stats.soil.mature}`],
+        ['Pond / Cabin / Bin', `${stats.soil.pond} pond • ${stats.soil.cabin} cabin • ${stats.soil.bin} bin`],
+      ])
+    );
+
+    // 5. Forest, Rocks & World Objects
+    const worldRows = [
+      ['Standing Trees / Stumps', `${stats.trees.totalStanding} trees • ${stats.trees.totalStumps} stumps`],
+    ];
+    for (const t of Object.values(stats.trees.byType)) {
+      worldRows.push([`• ${t.name}`, `${t.standing} standing${t.stumps ? ` (${t.stumps} stumps)` : ''}`]);
+    }
+    worldRows.push(['Total Rocks', stats.rocks.total]);
+    for (const r of Object.values(stats.rocks.byType)) {
+      worldRows.push([`• ${r.name}`, r.count]);
+    }
+    worldRows.push(['Wild Grass / Flowers / Bushes', `${stats.props.grass} / ${stats.props.flower} / ${stats.props.bush}`]);
+    worldRows.push(['Placed Fences / Lanterns', `${stats.decor.fence} / ${stats.decor.lantern}`]);
+    worldRows.push(['Dropped Items on Ground', `${stats.drops.totalQty} items (${stats.drops.stacks} piles)`]);
+    grid.appendChild(this._buildStatsCard('🌲 Forest, Rocks & World', worldRows));
+
+    // 6. Backpack & Stored Resources
+    const bagRows = [
+      ['Bag Slots Used', `${stats.bag.usedSlots} / ${stats.bag.totalSlots}`],
+    ];
+    for (const [name, qty] of Object.entries(stats.bag.resources)) {
+      bagRows.push([`Resource: ${name}`, qty]);
+    }
+    for (const [name, qty] of Object.entries(stats.bag.seeds)) {
+      bagRows.push([`Seeds: ${name}`, qty]);
+    }
+    for (const [name, qty] of Object.entries(stats.bag.harvestedCrops)) {
+      bagRows.push([`Harvested: ${name}`, qty]);
+    }
+    for (const [name, qty] of Object.entries(stats.bag.supplies)) {
+      bagRows.push([`Supply: ${name}`, qty]);
+    }
+    grid.appendChild(this._buildStatsCard('🎒 Backpack Inventory', bagRows));
+
+    // 7. Current Session Activity
+    grid.appendChild(
+      this._buildStatsCard('📊 Current Session Activity', [
+        ['Fallen Trees / Collected Wood', `${stats.session.fallenTrees || 0} / ${stats.session.collectedTrees || 0}`],
+        ['Destroyed Rocks', stats.session.destroyedRocks || 0],
+        ['Harvested / Planted Plants', `${stats.session.harvestedPlants || 0} / ${stats.session.plantedPlants || 0}`],
+        [
+          'Travelled',
+          `${(stats.session.distanceTravelled || 0).toFixed(1)} m (${this._formatShortDuration(stats.session.travelTimeSeconds || 0)})`,
+        ],
+      ])
+    );
+
+    container.appendChild(grid);
+  }
+
+  renderExpandedStats() {
+    const stats = this._collectExpandedStats();
+    const sub = document.getElementById('expanded-stats-subtitle');
+    if (sub) {
+      sub.textContent = `Slot ${stats.slotIdx + 1} • ${stats.season.icon} ${stats.season.name} Day ${stats.day} • ${stats.playtime}`;
+    }
+    this._renderExpandedStatsInto(document.getElementById('expanded-stats-content'), stats);
+  }
+
+  renderSleepStats() {
+    const container = document.getElementById('sleep-stats-summary');
+    if (!container) return;
+    const stats = this._collectExpandedStats();
+    this._renderExpandedStatsInto(container, stats);
+  }
+
   openConfirm(message, onConfirm, title = '⚠️ Confirm Slot Clear', okLabel = '🗑️ Yes, Clear Slot') {
     const titleEl = document.getElementById('confirm-title');
     if (titleEl) titleEl.textContent = title;
@@ -547,6 +965,7 @@ export class UIManager {
       !document.getElementById('inventory-modal').classList.contains('hidden') ||
       !document.getElementById('shop-modal').classList.contains('hidden') ||
       !document.getElementById('sleep-modal').classList.contains('hidden') ||
+      !document.getElementById('expanded-stats-modal')?.classList.contains('hidden') ||
       !document.getElementById('pause-modal')?.classList.contains('hidden') ||
       !document.getElementById('coop-modal')?.classList.contains('hidden') ||
       !document.getElementById('dev-modal')?.classList.contains('hidden') ||
@@ -560,6 +979,7 @@ export class UIManager {
     document.getElementById('inventory-modal').classList.add('hidden');
     document.getElementById('shop-modal').classList.add('hidden');
     document.getElementById('sleep-modal').classList.add('hidden');
+    document.getElementById('expanded-stats-modal')?.classList.add('hidden');
     document.getElementById('pause-modal')?.classList.add('hidden');
     document.getElementById('coop-modal')?.classList.add('hidden');
     document.getElementById('dev-modal')?.classList.add('hidden');
@@ -601,6 +1021,7 @@ export class UIManager {
   openSleepModal() {
     this.closeAllModals();
     document.getElementById('sleep-modal').classList.remove('hidden');
+    this.renderSleepStats();
   }
 
   openCoopModal() {
@@ -861,6 +1282,12 @@ export class UIManager {
     if (!document.getElementById('shop-modal').classList.contains('hidden')) {
       this.renderShop();
     }
+    if (this.isExpandedStatsOpen()) {
+      this.renderExpandedStats();
+    }
+    if (!document.getElementById('sleep-modal').classList.contains('hidden')) {
+      this.renderSleepStats();
+    }
   }
 
   refreshHUD() {
@@ -918,6 +1345,9 @@ export class UIManager {
 
     if (this.isStatsOpen()) {
       this.refreshStatsPanel();
+    }
+    if (this.isExpandedStatsOpen()) {
+      this.renderExpandedStats();
     }
   }
 
