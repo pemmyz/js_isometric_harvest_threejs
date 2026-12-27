@@ -212,6 +212,7 @@ ui.onOptionsChange = (newOpts) => {
   player.setOptions(gameOptions);
   if (!wasDev && isDevModeActive(gameOptions)) {
     systems.upgradeAllToolsToMax();
+    systems.buyAllStoreItems(10);
   }
   syncLayoutClasses();
   syncBotMenuUI();
@@ -255,13 +256,14 @@ ui.onDevModeToggle = (enable) => {
     player.setOptions(gameOptions);
     player.setBotSettings(botSettings);
     systems.upgradeAllToolsToMax();
+    systems.buyAllStoreItems(10);
     sceneWorld.applyOptions(gameOptions);
     syncLayoutClasses();
     syncBotMenuUI();
     syncP2BotMenuUI();
     ui.refreshAll();
     ui.refreshP2HUD(player.p2);
-    ui.toast('DEV Mode enabled! All tools maxed, dev options & 6×6 Bot Mode active.', 'good');
+    ui.toast('DEV Mode enabled! Tools maxed, all store items & seeds stocked, 6×6 Bot Mode active.', 'good');
   } else {
     gameOptions = {
       ...gameOptions,
@@ -1109,6 +1111,7 @@ ui.onSelectNewSlot = (slotIdx, mapScale = ui.selectedMapScale || 1) => {
   systems.resetNewGame();
   if (isDevModeActive()) {
     systems.upgradeAllToolsToMax();
+    systems.buyAllStoreItems(10);
   }
   player.resetToSpawn();
   sceneWorld.rebuildAllObjects(systems.getCurrentSeason().id, player.wx, player.wz);

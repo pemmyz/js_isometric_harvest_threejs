@@ -30,6 +30,7 @@ export class PlayerBot {
     this.actionCooldown = 0;
     this.status = 'Off';
     this.skipTiles = new Map();
+    this.plantCycleIdx = 0;
   }
 
   get world() { return this.player.world; }
@@ -75,6 +76,9 @@ export class PlayerBot {
 
   setSettings(settings) {
     this.settings = { ...DEFAULT_BOT_SETTINGS, ...settings };
+    if (this.settings.plantCrop !== 'alternate') {
+      this.plantCycleIdx = 0;
+    }
     this.skipTiles.clear();
     if (this.player.options.botMode && !this.center) {
       this.recenter(false);
@@ -103,6 +107,7 @@ export class PlayerBot {
     this._resetSleepStuck();
     this.sleepAvoidKeys.clear();
     this.skipTiles.clear();
+    this.plantCycleIdx = 0;
     if (this.player.options.botMode) this.center = null;
   }
 
@@ -157,8 +162,32 @@ export class PlayerBot {
     }
   }
 
+  onSeedPlanted(cropId) {
+    if (this.settings.plantCrop !== 'alternate') return;
+    const order = Object.keys(CROPS);
+    const idx = order.indexOf(cropId);
+    if (idx >= 0) {
+      this.plantCycleIdx = (idx + 1) % order.length;
+    } else {
+      this.plantCycleIdx = (this.plantCycleIdx + 1) % order.length;
+    }
+  }
+
   findInSeasonSeedId() {
     const chosen = this.settings.plantCrop;
+    if (chosen === 'alternate') {
+      const order = Object.keys(CROPS);
+      const startIdx = ((this.plantCycleIdx % order.length) + order.length) % order.length;
+      for (let offset = 0; offset < order.length; offset++) {
+        const cropId = order[(startIdx + offset) % order.length];
+        const targetSeedId = `seed_${cropId}`;
+        if (this.systems.getItemCount(targetSeedId) > 0 || this.player.options?.devUnlimitedSeeds) {
+          return targetSeedId;
+        }
+      }
+      return null;
+    }
+
     if (chosen && chosen !== 'auto') {
       const targetSeedId = `seed_${chosen}`;
       if (this.systems.getItemCount(targetSeedId) > 0 || this.player.options?.devUnlimitedSeeds) {

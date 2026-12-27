@@ -652,6 +652,9 @@ export class PlayerActions {
       if (this.systems.sessionStats) {
         this.systems.sessionStats.plantedPlants += planted;
       }
+      if (isBotAction && p.bot?.onSeedPlanted) {
+        p.bot.onSeedPlanted(cropDef.id);
+      }
       this.audio.play('plant');
       p.actionLock = 0.22;
       p.animName = 'plant';

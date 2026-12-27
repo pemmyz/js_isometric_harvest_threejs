@@ -5,6 +5,7 @@ import {
   ITEMS,
   REAL_SEC_PER_GAME_MIN,
   SEASONS,
+  SHOP_STOCK,
   TOOL_TIERS,
   TOTAL_BAG_SLOTS,
   UPGRADE_RECIPES,
@@ -408,5 +409,18 @@ export class GameSystems {
       }
     }
     return upgraded;
+  }
+
+  buyAllStoreItems(targetQty = 10) {
+    let boughtTypes = 0;
+    for (const itemId of SHOP_STOCK) {
+      const current = this.getItemCount(itemId);
+      const needed = targetQty - current;
+      if (needed > 0) {
+        const res = this.buyItem(itemId, needed);
+        if (res.ok) boughtTypes++;
+      }
+    }
+    return boughtTypes;
   }
 }

@@ -61,6 +61,11 @@ export class UIManager {
     this.currentFps = 0;
     this.avgFps = 0;
 
+    this._rateTracker = {
+      lastSampleT: -Infinity,
+      samples: [],
+    };
+
     this._bindEvents();
   }
 
@@ -371,6 +376,149 @@ export class UIManager {
     return hh > 0 ? `${String(hh).padStart(2, '0')}:${mm}:${ss}` : `${mm}:${ss}`;
   }
 
+  _formatEtaDuration(hours) {
+    if (!Number.isFinite(hours) || hours < 0) return '—';
+    const totalSec = Math.round(hours * 3600);
+    if (totalSec < 60) return `${totalSec}s`;
+    if (totalSec < 3600) {
+      const m = Math.floor(totalSec / 60);
+      const s = totalSec % 60;
+      return `${m}m ${String(s).padStart(2, '0')}s`;
+    }
+    if (totalSec < 86400) {
+      const h = Math.floor(totalSec / 3600);
+      const m = Math.floor((totalSec % 3600) / 60);
+      return `${h}h ${String(m).padStart(2, '0')}m`;
+    }
+    const d = Math.floor(totalSec / 86400);
+    const h = Math.floor((totalSec % 86400) / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    return `${d}d ${h}h ${String(m).padStart(2, '0')}m`;
+  }
+
+  _countMapClearedAndPlanted() {
+    const tiles = this.systems.world?.tiles || [];
+    let landTiles = 0;
+    let cleared = 0;
+    let planted = 0;
+    for (let i = 0; i < tiles.length; i++) {
+      const tile = tiles[i];
+      if (tile.isPond || tile.isCabin || tile.isShippingBin) continue;
+      landTiles++;
+      if (tile.state !== TILE_STATE.UNTOUCHED && !tile.tree && !tile.rock && !tile.prop) {
+        cleared++;
+      }
+      if (tile.crop) {
+        planted++;
+      }
+    }
+    return { landTiles, cleared, planted };
+  }
+
+  resetMapRateTracker() {
+    const { cleared, planted } = this._countMapClearedAndPlanted();
+    const t = this.systems.playtimeSeconds || 0;
+    this._rateTracker = {
+      lastSampleT: t,
+      samples: [{ t, cleared, planted }],
+    };
+  }
+
+  _recordMapRateSample(clearedCount = null, plantedCount = null) {
+    const t = this.systems.playtimeSeconds || 0;
+    if (t < this._rateTracker.lastSampleT) {
+      this._rateTracker = { lastSampleT: t, samples: [] };
+    }
+    let cleared = clearedCount;
+    let planted = plantedCount;
+    if (cleared === null || planted === null) {
+      const counts = this._countMapClearedAndPlanted();
+      cleared = counts.cleared;
+      planted = counts.planted;
+    }
+    const samples = this._rateTracker.samples;
+    const last = samples[samples.length - 1];
+    if (!last || t - last.t >= 2) {
+      samples.push({ t, cleared, planted });
+      this._rateTracker.lastSampleT = t;
+      const cutoff = t - 360; // keep ~6 min rolling history for a 5-min window
+      while (samples.length > 2 && samples[1].t < cutoff) {
+        samples.shift();
+      }
+    }
+  }
+
+  _computeMapPaceStats(landTiles, clearedCount, plantedCount) {
+    const t = this.systems.playtimeSeconds || 0;
+    const samples = this._rateTracker.samples;
+    if (samples.length === 0 || t - this._rateTracker.lastSampleT >= 1) {
+      this._recordMapRateSample(clearedCount, plantedCount);
+    }
+
+    const windowCutoff = t - 300; // 5-minute rolling pace window
+    let ref = samples[0] || { t, cleared: clearedCount, planted: plantedCount };
+    for (let i = 0; i < samples.length; i++) {
+      if (samples[i].t >= windowCutoff) {
+        ref = samples[i];
+        break;
+      }
+    }
+
+    const dtSec = t - ref.t;
+    const dtHours = dtSec / 3600;
+
+    const clearedPct = landTiles > 0 ? (clearedCount / landTiles) * 100 : 0;
+    const plantedPct = landTiles > 0 ? (plantedCount / landTiles) * 100 : 0;
+
+    const buildMetric = (currentCount, refCount, currentPct) => {
+      const remainingTiles = Math.max(0, landTiles - currentCount);
+      const remainingPct = Math.max(0, 100 - currentPct);
+      const deltaTiles = currentCount - refCount;
+
+      if (remainingTiles === 0 && landTiles > 0) {
+        return {
+          pct: 100,
+          pctPerHourText: 'Complete',
+          etaText: 'Done! (100%)',
+        };
+      }
+
+      if (dtSec < 5) {
+        return {
+          pct: currentPct,
+          pctPerHourText: deltaTiles > 0 ? 'Measuring...' : '0.00 %/hr (0 tiles/hr)',
+          etaText: deltaTiles > 0 ? 'Measuring...' : '— (no recent progress)',
+        };
+      }
+
+      if (deltaTiles <= 0) {
+        return {
+          pct: currentPct,
+          pctPerHourText: '0.00 %/hr (0 tiles/hr)',
+          etaText: '— (no recent progress)',
+        };
+      }
+
+      const tilesPerHour = deltaTiles / dtHours;
+      const pctPerHour = landTiles > 0 ? (tilesPerHour / landTiles) * 100 : 0;
+      const etaHours = pctPerHour > 0 ? remainingPct / pctPerHour : Infinity;
+
+      return {
+        pct: currentPct,
+        pctPerHourText: `${pctPerHour.toFixed(2)} %/hr (${Math.round(tilesPerHour).toLocaleString()} tiles/hr)`,
+        etaText: this._formatEtaDuration(etaHours),
+      };
+    };
+
+    return {
+      landTiles,
+      clearedCount,
+      plantedCount,
+      cleared: buildMetric(clearedCount, ref.cleared, clearedPct),
+      planted: buildMetric(plantedCount, ref.planted, plantedPct),
+    };
+  }
+
   isStatsOpen() {
     const panel = document.getElementById('stats-panel');
     return Boolean(panel && !panel.classList.contains('hidden'));
@@ -491,18 +639,28 @@ export class UIManager {
     const props = { grass: 0, flower: 0, bush: 0, total: 0 };
     const decor = { fence: 0, lantern: 0, total: 0 };
 
+    let landTiles = 0;
+    let mapClearedCount = 0;
+
     for (const tile of tiles) {
       if (tile.isPond) soil.pond++;
       else if (tile.isCabin) soil.cabin++;
       else if (tile.isShippingBin) soil.bin++;
-      else if (tile.state === TILE_STATE.UNTOUCHED) soil.untouched++;
-      else if (tile.state === TILE_STATE.CLEARED) soil.cleared++;
-      else if (tile.state === TILE_STATE.HOED) soil.hoed++;
-      else if (tile.state === TILE_STATE.PLANTED) soil.planted++;
-      else if (tile.state === TILE_STATE.WATERED) soil.watered++;
-      else if (tile.state === TILE_STATE.GROWING) soil.growing++;
-      else if (tile.state === TILE_STATE.MATURE) soil.mature++;
-      else if (tile.state === TILE_STATE.HARVESTED) soil.harvested++;
+      else {
+        landTiles++;
+        if (tile.state !== TILE_STATE.UNTOUCHED && !tile.tree && !tile.rock && !tile.prop) {
+          mapClearedCount++;
+        }
+
+        if (tile.state === TILE_STATE.UNTOUCHED) soil.untouched++;
+        else if (tile.state === TILE_STATE.CLEARED) soil.cleared++;
+        else if (tile.state === TILE_STATE.HOED) soil.hoed++;
+        else if (tile.state === TILE_STATE.PLANTED) soil.planted++;
+        else if (tile.state === TILE_STATE.WATERED) soil.watered++;
+        else if (tile.state === TILE_STATE.GROWING) soil.growing++;
+        else if (tile.state === TILE_STATE.MATURE) soil.mature++;
+        else if (tile.state === TILE_STATE.HARVESTED) soil.harvested++;
+      }
 
       if (tile.crop) {
         const c = tile.crop;
@@ -619,6 +777,8 @@ export class UIManager {
       }
     }
 
+    const mapPace = this._computeMapPaceStats(landTiles, mapClearedCount, crops.totalPlanted);
+
     return {
       slotIdx,
       slotBytes,
@@ -626,6 +786,7 @@ export class UIManager {
       size,
       scale,
       totalTiles: tiles.length,
+      mapPace,
       season,
       day: s.day,
       totalDaysPassed: s.totalDaysPassed,
@@ -711,7 +872,31 @@ export class UIManager {
     const grid = document.createElement('div');
     grid.className = 'expanded-stats-grid';
 
-    // 1. Planted Crops Breakdown (what plants & how many)
+    // 1. Map Completion & Pace (Cleared % / Planted % / % per hour / ETA)
+    const pace = stats.mapPace;
+    grid.appendChild(
+      this._buildStatsCard(
+        '🗺️ Map Completion & Pace',
+        [
+          [
+            '🪓 Map Cleared',
+            `${pace.cleared.pct.toFixed(2)}% (${pace.clearedCount.toLocaleString()} / ${pace.landTiles.toLocaleString()} tiles)`,
+          ],
+          ['⚡ Clearing Speed (5m avg)', pace.cleared.pctPerHourText],
+          ['⏳ Time Until Whole Map Cleared', pace.cleared.etaText],
+          [
+            '🌱 Map Planted',
+            `${pace.planted.pct.toFixed(2)}% (${pace.plantedCount.toLocaleString()} / ${pace.landTiles.toLocaleString()} tiles)`,
+          ],
+          ['⚡ Planting Speed (5m avg)', pace.planted.pctPerHourText],
+          ['⏳ Time Until Whole Map Planted', pace.planted.etaText],
+        ],
+        true,
+        `Out of ${pace.landTiles.toLocaleString()} clearable/plantable land tiles (excludes pond, cabin & bin).`
+      )
+    );
+
+    // 2. Planted Crops Breakdown (what plants & how many)
     const cropSummaryRows = [
       ['🌱 Total Planted Plants', stats.crops.totalPlanted],
       ['💧 Watered Today', `${stats.crops.wateredToday} / ${stats.crops.totalPlanted}`],
@@ -735,7 +920,7 @@ export class UIManager {
       )
     );
 
-    // 2. Savegame & Calendar
+    // 3. Savegame & Calendar
     grid.appendChild(
       this._buildStatsCard('💾 Savegame & Calendar', [
         ['Save Slot', `Slot ${stats.slotIdx + 1} (${this._formatBytes(stats.slotBytes)})`],
@@ -747,7 +932,7 @@ export class UIManager {
       ])
     );
 
-    // 3. Farmer & Tools
+    // 4. Farmer & Tools
     const axeName = (TOOL_TIERS[stats.tools.axe] || TOOL_TIERS[1]).name;
     const pickName = (TOOL_TIERS[stats.tools.pickaxe] || TOOL_TIERS[1]).name;
     const hoeName = (TOOL_TIERS[stats.tools.hoe] || TOOL_TIERS[1]).name;
@@ -763,7 +948,7 @@ export class UIManager {
       ])
     );
 
-    // 4. Soil & Land Breakdown
+    // 5. Soil & Land Breakdown
     grid.appendChild(
       this._buildStatsCard('🟫 Land & Soil Tiles', [
         ['Untouched Ground', stats.soil.untouched],
@@ -775,7 +960,7 @@ export class UIManager {
       ])
     );
 
-    // 5. Forest, Rocks & World Objects
+    // 6. Forest, Rocks & World Objects
     const worldRows = [
       ['Standing Trees / Stumps', `${stats.trees.totalStanding} trees • ${stats.trees.totalStumps} stumps`],
     ];
@@ -791,7 +976,7 @@ export class UIManager {
     worldRows.push(['Dropped Items on Ground', `${stats.drops.totalQty} items (${stats.drops.stacks} piles)`]);
     grid.appendChild(this._buildStatsCard('🌲 Forest, Rocks & World', worldRows));
 
-    // 6. Backpack & Stored Resources
+    // 7. Backpack & Stored Resources
     const bagRows = [
       ['Bag Slots Used', `${stats.bag.usedSlots} / ${stats.bag.totalSlots}`],
     ];
@@ -809,7 +994,7 @@ export class UIManager {
     }
     grid.appendChild(this._buildStatsCard('🎒 Backpack Inventory', bagRows));
 
-    // 7. Current Session Activity
+    // 8. Current Session Activity
     grid.appendChild(
       this._buildStatsCard('📊 Current Session Activity', [
         ['Fallen Trees / Collected Wood', `${stats.session.fallenTrees || 0} / ${stats.session.collectedTrees || 0}`],
@@ -957,6 +1142,7 @@ export class UIManager {
   showHUD() {
     document.getElementById('hud').classList.remove('hidden');
     document.getElementById('title-screen').classList.add('hidden');
+    this.resetMapRateTracker();
     this.refreshAll();
   }
 
@@ -1341,6 +1527,12 @@ export class UIManager {
       document.getElementById('water-text').textContent = `${s.waterLevel}/${cap}`;
     } else {
       waterWrap.classList.add('hidden');
+    }
+
+    if (s.playtimeSeconds < this._rateTracker.lastSampleT) {
+      this.resetMapRateTracker();
+    } else if (s.playtimeSeconds - this._rateTracker.lastSampleT >= 2) {
+      this._recordMapRateSample();
     }
 
     if (this.isStatsOpen()) {
