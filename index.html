@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dickman Harvest — Isometric Forest Survival &amp; Farming</title>
   <link rel="stylesheet" href="./styles/main.css" />
+  <link rel="stylesheet" href="./styles/modals.css" />
   <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
@@ -18,9 +19,6 @@
 <body>
   <!-- Three.js WebGL Mount -->
   <div id="game-container"></div>
-
-  <!-- Floating World Notifications -->
-  <div id="toast-container" aria-live="polite"></div>
 
   <!-- Top-Left Fullscreen Toggle -->
   <button id="btn-fullscreen" class="retro-btn small fullscreen-btn" title="Toggle Fullscreen (F)">⛶ Fullscreen</button>
@@ -317,6 +315,30 @@
       <button id="btn-mob-run" class="mob-btn" title="Toggle Run">🏃<span>Run</span></button>
       <button id="btn-mob-act" class="mob-btn" title="Interact / Harvest / Carry">✋<span>Act</span></button>
       <button id="btn-mob-use" class="mob-btn primary" title="Use Tool / Seed">⚡<span>Use</span></button>
+    </div>
+
+    <!-- Bottom Left: Silkroad-Style Chat & Notifications -->
+    <div id="silkroad-chat" class="sr-chat" aria-label="Chat and Notifications">
+      <div class="sr-chat-header">
+        <button id="btn-sr-chat-toggle" class="sr-chat-toggle" type="button" aria-expanded="true" aria-controls="sr-chat-body" title="Toggle Chat (C)">
+          <span>💬 Chat</span>
+          <span id="sr-chat-unread" class="sr-chat-unread hidden">0</span>
+          <span id="sr-chat-arrow" class="sr-chat-arrow">▾</span>
+        </button>
+        <div id="sr-chat-tabs" class="sr-chat-tabs" role="tablist" aria-label="Chat Channels">
+          <button type="button" class="sr-tab-btn active" data-sr-tab="all">All</button>
+          <button type="button" class="sr-tab-btn" data-sr-tab="notice">Notice</button>
+          <button type="button" class="sr-tab-btn" data-sr-tab="loot">Loot</button>
+          <button type="button" class="sr-tab-btn" data-sr-tab="coop">Co-op</button>
+        </div>
+      </div>
+      <div id="sr-chat-body" class="sr-chat-body">
+        <div id="sr-chat-log" class="sr-chat-log" aria-live="polite"></div>
+        <div class="sr-chat-input-row">
+          <input type="text" id="sr-chat-input" class="retro-input sr-chat-input" placeholder="Send chat..." maxlength="200" autocomplete="off" />
+          <button type="button" id="btn-sr-chat-send" class="retro-btn small primary">Send</button>
+        </div>
+      </div>
     </div>
 
     <!-- Bottom Center: Quickbar & Water Gauge -->

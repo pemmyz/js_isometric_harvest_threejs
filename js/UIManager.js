@@ -58,6 +58,11 @@ export class UIManager {
     this._confirmAction = null;
     this._lastPrompt = null;
     this._chatEntries = new Map(); // msgId -> status span element
+    this._srChatStatuses = new Map(); // msgId -> status span element
+    this.srChatOpen = true;
+    this.srChatTab = 'all';
+    this.srChatUnread = 0;
+    this.onChatFocus = null;
     this.currentFps = 0;
     this.avgFps = 0;
 
@@ -346,6 +351,42 @@ export class UIManager {
       if (e.key === 'Enter') {
         e.preventDefault();
         sendChat();
+      }
+    });
+
+    // Bottom-left Silkroad chat & notifications
+    const srChatEl = document.getElementById('silkroad-chat');
+    if (srChatEl) {
+      ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchend', 'wheel', 'click'].forEach((evt) => {
+        srChatEl.addEventListener(evt, (e) => e.stopPropagation());
+      });
+    }
+
+    document.getElementById('btn-sr-chat-toggle')?.addEventListener('click', () => {
+      this.toggleSilkroadChat();
+    });
+
+    document.querySelectorAll('[data-sr-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.setSilkroadChatTab(btn.dataset.srTab);
+      });
+    });
+
+    const srInput = document.getElementById('sr-chat-input');
+    srInput?.addEventListener('focus', () => {
+      if (this.onChatFocus) this.onChatFocus();
+    });
+    const sendSrChat = () => {
+      const text = srInput?.value.trim();
+      if (!text || !this.onCoopSendChat) return;
+      this.onCoopSendChat(text);
+      srInput.value = '';
+    };
+    document.getElementById('btn-sr-chat-send')?.addEventListener('click', sendSrChat);
+    srInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        sendSrChat();
       }
     });
   }
@@ -1325,7 +1366,112 @@ export class UIManager {
     document.getElementById('coop-qr-panel')?.classList.add('hidden');
   }
 
+  toggleSilkroadChat(force = null) {
+    const root = document.getElementById('silkroad-chat');
+    const body = document.getElementById('sr-chat-body');
+    const btn = document.getElementById('btn-sr-chat-toggle');
+    const arrow = document.getElementById('sr-chat-arrow');
+    if (!root || !body || !btn) return;
+
+    this.srChatOpen = force !== null ? Boolean(force) : !this.srChatOpen;
+    body.classList.toggle('hidden', !this.srChatOpen);
+    root.classList.toggle('collapsed', !this.srChatOpen);
+    btn.setAttribute('aria-expanded', String(this.srChatOpen));
+    if (arrow) arrow.textContent = this.srChatOpen ? '▾' : '▸';
+
+    if (this.srChatOpen) {
+      this.srChatUnread = 0;
+      const badge = document.getElementById('sr-chat-unread');
+      if (badge) {
+        badge.textContent = '0';
+        badge.classList.add('hidden');
+      }
+      const log = document.getElementById('sr-chat-log');
+      if (log) log.scrollTop = log.scrollHeight;
+    }
+  }
+
+  setSilkroadChatTab(tab) {
+    this.srChatTab = tab || 'all';
+    document.querySelectorAll('[data-sr-tab]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.srTab === this.srChatTab);
+    });
+    const log = document.getElementById('sr-chat-log');
+    if (!log) return;
+    for (const el of log.children) {
+      const visible = this.srChatTab === 'all' || el.dataset.channel === this.srChatTab;
+      el.classList.toggle('hidden', !visible);
+    }
+    log.scrollTop = log.scrollHeight;
+  }
+
+  _appendSilkroadMessage({ id = null, channel = 'notice', kind = 'notice', tag = 'Notice', text = '', timestamp = Date.now(), status = '' }) {
+    const log = document.getElementById('sr-chat-log');
+    if (!log || !text) return;
+
+    while (log.children.length >= 120) {
+      const oldest = log.firstChild;
+      if (oldest?.dataset?.msgId) {
+        this._srChatStatuses.delete(oldest.dataset.msgId);
+      }
+      log.removeChild(oldest);
+    }
+
+    const row = document.createElement('div');
+    row.className = `sr-chat-msg kind-${kind}`;
+    row.dataset.channel = channel;
+    if (id) row.dataset.msgId = id;
+    if (this.srChatTab !== 'all' && channel !== this.srChatTab) {
+      row.classList.add('hidden');
+    }
+
+    const timeEl = document.createElement('span');
+    timeEl.className = 'sr-chat-time';
+    timeEl.textContent = new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+    const tagEl = document.createElement('span');
+    tagEl.className = 'sr-chat-tag';
+    tagEl.textContent = `[${tag}]`;
+
+    const msgEl = document.createElement('span');
+    msgEl.textContent = text;
+
+    row.append(timeEl, tagEl, msgEl);
+
+    if (status) {
+      const statusEl = document.createElement('span');
+      statusEl.className = `sr-chat-status${status === 'delivered' ? ' is-delivered' : ''}`;
+      statusEl.textContent = status === 'delivered' ? '✓' : '…';
+      if (id && status !== 'delivered') {
+        this._srChatStatuses.set(id, statusEl);
+      }
+      row.appendChild(statusEl);
+    }
+
+    log.appendChild(row);
+    log.scrollTop = log.scrollHeight;
+
+    if (!this.srChatOpen) {
+      this.srChatUnread += 1;
+      const badge = document.getElementById('sr-chat-unread');
+      if (badge) {
+        badge.textContent = this.srChatUnread > 99 ? '99+' : String(this.srChatUnread);
+        badge.classList.remove('hidden');
+      }
+    }
+  }
+
   appendCoopChat({ id = null, fromSelf = false, senderName = 'Farmer', message = '', timestamp = Date.now(), status = '' }) {
+    this._appendSilkroadMessage({
+      id,
+      channel: 'coop',
+      kind: fromSelf ? 'chat-self' : 'chat-peer',
+      tag: senderName,
+      text: message,
+      timestamp,
+      status: fromSelf ? status : '',
+    });
+
     const log = document.getElementById('coop-chat-log');
     if (!log) return;
 
@@ -1361,6 +1507,13 @@ export class UIManager {
   }
 
   markCoopChatDelivered(msgId) {
+    const srStatus = this._srChatStatuses.get(msgId);
+    if (srStatus) {
+      srStatus.classList.add('is-delivered');
+      srStatus.textContent = '✓';
+      this._srChatStatuses.delete(msgId);
+    }
+
     const statusEl = this._chatEntries.get(msgId);
     if (!statusEl) return;
     statusEl.classList.add('is-delivered');
@@ -1445,18 +1598,58 @@ export class UIManager {
     }
   }
 
-  toast(message, kind = '') {
-    const container = document.getElementById('toast-container');
-    while (container.children.length >= 4) {
-      container.removeChild(container.firstChild);
+  toast(message, kind = '', explicitChannel = null) {
+    if (!message) return;
+
+    let msgKind = 'notice';
+    let tag = 'Notice';
+    let channel = 'notice';
+
+    if (kind === 'warn') {
+      msgKind = 'warn';
+      tag = 'Warn';
+      channel = 'notice';
+    } else if (kind === 'good') {
+      if (/^(Bought |Sold |Upgraded |\+\d[\d,]* G)/i.test(message) || /\bfor \d+G\b/i.test(message)) {
+        msgKind = 'trade';
+        tag = 'Trade';
+        channel = 'loot';
+      } else if (/^(\+|Harvested |Planted |Refilled )/i.test(message)) {
+        msgKind = 'loot';
+        tag = 'Loot';
+        channel = 'loot';
+      } else if (/Co-op|Room |Homestead synchronized|Joined co-op|joined your homestead/i.test(message)) {
+        msgKind = 'coop-sys';
+        tag = 'Co-op';
+        channel = 'coop';
+      } else if (/Bot Mode|bot circle/i.test(message)) {
+        msgKind = 'bot';
+        tag = 'Bot';
+        channel = 'notice';
+      } else {
+        msgKind = 'good';
+        tag = 'Info';
+        channel = 'notice';
+      }
+    } else if (/Bot Mode|Already inside|P2 arrived|Rerouting home/i.test(message)) {
+      msgKind = 'bot';
+      tag = 'Bot';
+      channel = 'notice';
+    } else if (/Co-op|Disconnected from|reconnected|left the co-op/i.test(message)) {
+      msgKind = 'coop-sys';
+      tag = 'Co-op';
+      channel = 'coop';
     }
-    const el = document.createElement('div');
-    el.className = `toast ${kind}`;
-    el.textContent = message;
-    container.appendChild(el);
-    setTimeout(() => {
-      if (el.parentNode) el.parentNode.removeChild(el);
-    }, 2600);
+
+    if (explicitChannel) channel = explicitChannel;
+
+    this._appendSilkroadMessage({
+      channel,
+      kind: msgKind,
+      tag,
+      text: message,
+      timestamp: Date.now(),
+    });
   }
 
   refreshAll() {

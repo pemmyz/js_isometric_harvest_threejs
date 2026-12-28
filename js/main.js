@@ -19,6 +19,7 @@ const CACHED_ASSET_PATHS = [
   './',
   './index.html',
   './styles/main.css',
+  './styles/modals.css',
   './js/main.js',
   './js/AudioManager.js',
   './js/Clipboard.js',
@@ -176,6 +177,7 @@ syncAudioUI();
 
 ui.setCoopName(net.getUsername());
 ui.setPeerInfo(net.peer?.id || '--', net.rtt, net.serverRtt);
+ui.onChatFocus = () => player.keys.clear();
 
 let statsPingTimer = null;
 function updateStatsPingDisplay() {
@@ -651,15 +653,25 @@ ui.onCoopDisconnect = () => {
 };
 
 ui.onCoopSendChat = (message) => {
-  const msgId = net.sendChat(message);
-  if (msgId) {
+  if (net.connected || net.room) {
+    const msgId = net.sendChat(message);
+    if (msgId) {
+      ui.appendCoopChat({
+        id: msgId,
+        fromSelf: true,
+        senderName: `${net.getUsername()} (You)`,
+        message,
+        timestamp: Date.now(),
+        status: net.connected ? 'delivered' : 'queued',
+      });
+    }
+  } else {
     ui.appendCoopChat({
-      id: msgId,
       fromSelf: true,
-      senderName: `${net.getUsername()} (You)`,
+      senderName: net.getUsername(),
       message,
       timestamp: Date.now(),
-      status: net.connected ? 'delivered' : 'queued',
+      status: '',
     });
   }
 };
@@ -810,7 +822,6 @@ net.on('chat', (msg) => {
     message: msg.message,
     timestamp: msg.timestamp || Date.now(),
   });
-  ui.toast(`${msg.senderName || 'Partner'}: ${msg.message}`);
 });
 
 net.on('message_ack', (msg) => {
@@ -1191,6 +1202,14 @@ if (autoJoinCode) {
 
 // 8. Input Listeners (Keyboard, Mouse & Touch)
 window.addEventListener('keydown', (e) => {
+  const tag = e.target?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    if (e.code === 'Escape') {
+      e.target.blur();
+    }
+    return;
+  }
+
   audio.unlock();
   if (e.code === 'KeyF') {
     ui.toggleFullscreen();
@@ -1217,6 +1236,10 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyO') {
     ui.toggleOptions();
+    return;
+  }
+  if (e.code === 'KeyC' && !ui.isAnyModalOpen()) {
+    ui.toggleSilkroadChat();
     return;
   }
   if (e.code === 'KeyG') {
