@@ -65,7 +65,7 @@ export class UIManager {
       coop: [],
     };
     this.srChatOpen = true;
-    this.srChatTab = 'all';
+    this.srEnabledChannels = new Set(['notice', 'loot', 'coop']);
     this.srChatUnread = 0;
     this.onChatFocus = null;
     this.currentFps = 0;
@@ -373,7 +373,7 @@ export class UIManager {
 
     document.querySelectorAll('[data-sr-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.setSilkroadChatTab(btn.dataset.srTab);
+        this.toggleSilkroadChannel(btn.dataset.srTab);
       });
     });
 
@@ -1396,15 +1396,37 @@ export class UIManager {
     }
   }
 
-  setSilkroadChatTab(tab) {
-    this.srChatTab = tab || 'all';
+  toggleSilkroadChannel(channel) {
+    const allChannels = ['notice', 'loot', 'coop'];
+    if (channel === 'all') {
+      allChannels.forEach((c) => this.srEnabledChannels.add(c));
+    } else if (allChannels.includes(channel)) {
+      if (this.srEnabledChannels.has(channel)) {
+        this.srEnabledChannels.delete(channel);
+      } else {
+        this.srEnabledChannels.add(channel);
+      }
+    }
+    this._syncSilkroadChannelUI();
+  }
+
+  _syncSilkroadChannelUI() {
+    const allEnabled =
+      this.srEnabledChannels.has('notice') &&
+      this.srEnabledChannels.has('loot') &&
+      this.srEnabledChannels.has('coop');
+
     document.querySelectorAll('[data-sr-tab]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.srTab === this.srChatTab);
+      const ch = btn.dataset.srTab;
+      const active = ch === 'all' ? allEnabled : this.srEnabledChannels.has(ch);
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
     });
+
     const log = document.getElementById('sr-chat-log');
     if (!log) return;
     for (const el of log.children) {
-      const visible = this.srChatTab === 'all' || el.dataset.channel === this.srChatTab;
+      const visible = this.srEnabledChannels.has(el.dataset.channel);
       el.classList.toggle('hidden', !visible);
     }
     log.scrollTop = log.scrollHeight;
@@ -1432,7 +1454,8 @@ export class UIManager {
     row.className = `sr-chat-msg kind-${kind}`;
     row.dataset.channel = batchKey;
     if (id) row.dataset.msgId = id;
-    if (this.srChatTab !== 'all' && batchKey !== this.srChatTab) {
+    const isVisible = this.srEnabledChannels.has(batchKey);
+    if (!isVisible) {
       row.classList.add('hidden');
     }
 
@@ -1461,11 +1484,11 @@ export class UIManager {
 
     batch.push(row);
     log.appendChild(row);
-    if (this.srChatTab === 'all' || batchKey === this.srChatTab) {
+    if (isVisible) {
       log.scrollTop = log.scrollHeight;
     }
 
-    if (!this.srChatOpen) {
+    if (!this.srChatOpen && isVisible) {
       this.srChatUnread += 1;
       const badge = document.getElementById('sr-chat-unread');
       if (badge) {

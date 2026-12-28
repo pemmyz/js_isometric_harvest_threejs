@@ -325,11 +325,11 @@
           <span id="sr-chat-unread" class="sr-chat-unread hidden">0</span>
           <span id="sr-chat-arrow" class="sr-chat-arrow">▾</span>
         </button>
-        <div id="sr-chat-tabs" class="sr-chat-tabs" role="tablist" aria-label="Chat Channels">
-          <button type="button" class="sr-tab-btn active" data-sr-tab="all">All</button>
-          <button type="button" class="sr-tab-btn" data-sr-tab="notice">Notice</button>
-          <button type="button" class="sr-tab-btn" data-sr-tab="loot">Loot</button>
-          <button type="button" class="sr-tab-btn" data-sr-tab="coop">Co-op</button>
+        <div id="sr-chat-tabs" class="sr-chat-tabs" role="group" aria-label="Chat Channels">
+          <button type="button" class="sr-tab-btn active" data-sr-tab="all" aria-pressed="true" title="Enable all chat channels">All</button>
+          <button type="button" class="sr-tab-btn active" data-sr-tab="notice" aria-pressed="true" title="Toggle Notice messages">Notice</button>
+          <button type="button" class="sr-tab-btn active" data-sr-tab="loot" aria-pressed="true" title="Toggle Loot messages">Loot</button>
+          <button type="button" class="sr-tab-btn active" data-sr-tab="coop" aria-pressed="true" title="Toggle Co-op messages">Co-op</button>
         </div>
       </div>
       <div id="sr-chat-body" class="sr-chat-body">
