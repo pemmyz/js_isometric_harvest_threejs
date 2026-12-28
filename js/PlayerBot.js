@@ -30,6 +30,8 @@ export class PlayerBot {
     this.actionCooldown = 0;
     this.status = 'Off';
     this.skipTiles = new Map();
+    this.dropRetries = new Map();
+    this.dropClearTask = null;
     this.plantCycleIdx = 0;
   }
 
@@ -65,6 +67,8 @@ export class PlayerBot {
       this._resetSleepStuck();
       this.sleepAvoidKeys.clear();
       this.skipTiles.clear();
+      this.dropRetries.clear();
+      this.dropClearTask = null;
       this.player.path = [];
       this.player.moveTarget = null;
       this.player.interiorTarget = null;
@@ -90,6 +94,8 @@ export class PlayerBot {
     this.center = { gx: pg.gx, gz: pg.gz };
     this.returnPos = null;
     this.skipTiles.clear();
+    this.dropRetries.clear();
+    this.dropClearTask = null;
     this.player.path = [];
     this.player.moveTarget = null;
     if (showToast) {
@@ -107,6 +113,8 @@ export class PlayerBot {
     this._resetSleepStuck();
     this.sleepAvoidKeys.clear();
     this.skipTiles.clear();
+    this.dropRetries.clear();
+    this.dropClearTask = null;
     this.plantCycleIdx = 0;
     if (this.player.options.botMode) this.center = null;
   }
@@ -120,6 +128,7 @@ export class PlayerBot {
     }
     this.goHomeRequested = true;
     this.returnPos = null;
+    this.dropClearTask = null;
     this.player.path = [];
     this.player.moveTarget = null;
     this.sceneWorld.setWalkMarker(0, 0, false);
@@ -852,6 +861,94 @@ export class PlayerBot {
     return this.systems.slots.some((s) => !s);
   }
 
+  _hasNearbyFallingTree(pg) {
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const t = this.world.getTile(pg.gx + dx, pg.gz + dz);
+        if (t?.tree?.falling && this.sceneWorld.activeTrees.has(t)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  _findTreeOrBlockerForDrop(pg, dropGx, dropGz, now) {
+    let bestTree = null;
+    let bestScore = Infinity;
+
+    for (const radius of [1, 2]) {
+      for (let dz = -radius; dz <= radius; dz++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          const tx = dropGx + dx;
+          const tz = dropGz + dz;
+          const tile = this.world.getTile(tx, tz);
+          if (!tile?.tree) continue;
+          if (tile.tree.falling && this.sceneWorld.activeTrees.has(tile)) continue;
+
+          const skipUntil = this.skipTiles.get(`${tx},${tz}`);
+          if (skipUntil && skipUntil > now) continue;
+
+          const pathToTree = this.world.findPathAStar(pg.gx, pg.gz, tx, tz, true);
+          if (!pathToTree) continue;
+
+          const distDrop = Math.hypot(dx, dz);
+          const score = distDrop * 100 + pathToTree.length;
+          if (score < bestScore) {
+            bestScore = score;
+            bestTree = tile;
+          }
+        }
+      }
+      if (bestTree) return bestTree;
+    }
+
+    const blocker = this._findBlockerTask(pg, dropGx, dropGz, 'Clearing path to drop');
+    if (blocker) {
+      return this.world.getTile(blocker.gx, blocker.gz);
+    }
+
+    return null;
+  }
+
+  onDropPickupFailed(dropUid, dropGx, dropGz) {
+    if (dropUid === undefined || dropUid === null) return false;
+    const now = performance.now();
+    const drop = this.world.droppedItems.find((d) => d.uid === dropUid);
+    if (!drop || !this._canFitItem(drop.itemId)) {
+      this.dropRetries.delete(dropUid);
+      if (this.dropClearTask?.dropUid === dropUid) this.dropClearTask = null;
+      return false;
+    }
+
+    const tries = (this.dropRetries.get(dropUid) || 0) + 1;
+    this.dropRetries.set(dropUid, tries);
+
+    if (tries <= 3) {
+      const pg = this.player.getGridPos();
+      const targetTile = this._findTreeOrBlockerForDrop(pg, dropGx, dropGz, now);
+      if (targetTile) {
+        this.dropClearTask = {
+          dropUid,
+          dropGx,
+          dropGz,
+          treeGx: targetTile.gx,
+          treeGz: targetTile.gz,
+        };
+        this.status = `Clearing near drop (${targetTile.gx},${targetTile.gz})`;
+        this.actionCooldown = 0.05;
+        return true;
+      }
+    }
+
+    if (this.dropClearTask?.dropUid === dropUid) {
+      this.dropClearTask = null;
+    }
+    this.dropRetries.delete(dropUid);
+    this.skipTiles.set(`drop_${dropUid}`, now + 10000);
+    return false;
+  }
+
   findNearestDrop(center, maxRadius, pg, now) {
     const maxR2 = Number.isFinite(maxRadius) ? maxRadius * maxRadius : Infinity;
     const hasSkips = this.skipTiles.size > 0;
@@ -861,8 +958,8 @@ export class PlayerBot {
 
     for (const drop of this.world.droppedItems) {
       if (!this._canFitItem(drop.itemId)) continue;
-      const gx = Math.max(0, Math.min(maxCoord, Math.floor(drop.gx)));
-      const gz = Math.max(0, Math.min(maxCoord, Math.floor(drop.gz)));
+      const gx = Math.max(0, Math.min(maxCoord, Math.floor(drop.gx + 0.5)));
+      const gz = Math.max(0, Math.min(maxCoord, Math.floor(drop.gz + 0.5)));
       const dx = gx - center.gx;
       const dz = gz - center.gz;
       if (dx * dx + dz * dz > maxR2) continue;
@@ -880,6 +977,8 @@ export class PlayerBot {
         bestDrop = {
           gx,
           gz,
+          dropGx: drop.gx,
+          dropGz: drop.gz,
           dropUid: drop.uid,
           action: 'collect',
           label: `Collecting ${ITEMS[drop.itemId]?.name || drop.itemId}`,
@@ -1091,7 +1190,7 @@ export class PlayerBot {
       }
     }
 
-    if (cfg.chopTrees && tile.tree) {
+    if (cfg.chopTrees && tile.tree && !(tile.tree.falling && this.sceneWorld.activeTrees.has(tile))) {
       return {
         gx: tile.gx,
         gz: tile.gz,
@@ -1227,11 +1326,14 @@ export class PlayerBot {
     }
 
     if (t.isBotCollect) {
-      const before = this.world.droppedItems.length;
-      this.player.collectNearbyDrops(1.8);
-      if (t.dropUid !== undefined && this.world.droppedItems.length === before) {
-        const stillThere = this.world.droppedItems.some((d) => d.uid === t.dropUid);
-        if (stillThere) this.skipTiles.set(`drop_${t.dropUid}`, performance.now() + 10000);
+      this.player.collectNearbyDrops(2.0);
+      if (t.dropUid !== undefined) {
+        const drop = this.world.droppedItems.find((d) => d.uid === t.dropUid);
+        if (drop && this._canFitItem(drop.itemId)) {
+          this.onDropPickupFailed(t.dropUid, t.gx, t.gz);
+        } else {
+          this.dropRetries.delete(t.dropUid);
+        }
       }
       this.actionCooldown = 0.06;
       return;
@@ -1348,12 +1450,40 @@ export class PlayerBot {
       this.returnPos = null;
     }
 
+    if (this.dropClearTask) {
+      const ct = this.dropClearTask;
+      const dropStillThere = this.world.droppedItems.some((d) => d.uid === ct.dropUid);
+      const targetTile = this.world.getTile(ct.treeGx, ct.treeGz);
+      const skipUntil = this.skipTiles.get(`${ct.treeGx},${ct.treeGz}`);
+
+      if (!dropStillThere || (skipUntil && skipUntil > now)) {
+        this.dropClearTask = null;
+        if (!dropStillThere) this.dropRetries.delete(ct.dropUid);
+      } else if (targetTile && (targetTile.tree || targetTile.rock || targetTile.prop)) {
+        if (targetTile.tree?.falling && this.sceneWorld.activeTrees.has(targetTile)) {
+          this.status = 'Waiting for falling tree';
+          this.actionCooldown = 0.15;
+          return;
+        }
+        const clearTask = this._makeBreakTask(targetTile, 'Clearing near drop');
+        this._dispatchTask(clearTask, seedId, pg, p, now);
+        return;
+      } else {
+        this.dropClearTask = null;
+      }
+    }
+
     const maxRadius = cfg.gridSize > 0 ? cfg.gridSize / 2 : Infinity;
 
     let bestTask = null;
 
     if (cfg.autoCollect) {
       bestTask = this.findNearestDrop(this.center, maxRadius, pg, now);
+    }
+    if (!bestTask && cfg.autoCollect && this._hasNearbyFallingTree(pg)) {
+      this.status = 'Waiting for falling tree';
+      this.actionCooldown = 0.15;
+      return;
     }
     if (!bestTask) {
       bestTask = this.scanCircle(this.center, maxRadius, pg, seedId, now);
@@ -1425,9 +1555,17 @@ export class PlayerBot {
       this.selectTool(bestTask.tool);
     }
 
-    const targetWorld = this.sceneWorld.gridToWorld(bestTask.gx, bestTask.gz);
+    const isCollect = bestTask.action === 'collect';
+    const walkableDrop = isCollect && this.world.isWalkable(bestTask.gx, bestTask.gz);
+    const targetWorld = isCollect && walkableDrop && bestTask.dropGx !== undefined
+      ? this.sceneWorld.gridToWorld(bestTask.dropGx, bestTask.dropGz)
+      : this.sceneWorld.gridToWorld(bestTask.gx, bestTask.gz);
     const distWorld = Math.hypot(targetWorld.x - p.wx, targetWorld.z - p.wz);
-    const arriveReach = bestTask.requireCenter ? 0.28 : bestTask.action === 'collect' ? 1.5 : 2.1;
+    const arriveReach = bestTask.requireCenter
+      ? 0.28
+      : isCollect
+        ? (walkableDrop ? 0.85 : 1.45)
+        : 2.1;
 
     if (distWorld <= arriveReach) {
       p.hoveredTile = { gx: bestTask.gx, gz: bestTask.gz };
@@ -1436,12 +1574,25 @@ export class PlayerBot {
         gz: bestTask.gz,
         botAction: bestTask.action,
         botTool: bestTask.tool,
-        isBotCollect: bestTask.action === 'collect',
+        isBotCollect: isCollect,
         dropUid: bestTask.dropUid,
       });
     } else {
-      const allowAdj = bestTask.requireCenter ? !this.world.isWalkable(bestTask.gx, bestTask.gz) : true;
-      const path = precomputedPath ?? this.world.findPathAStar(pg.gx, pg.gz, bestTask.gx, bestTask.gz, allowAdj);
+      let path = precomputedPath;
+      if (!path) {
+        if (isCollect) {
+          path = walkableDrop
+            ? this.world.findPathAStar(pg.gx, pg.gz, bestTask.gx, bestTask.gz, false)
+            : null;
+          if (!path) {
+            path = this.world.findPathAStar(pg.gx, pg.gz, bestTask.gx, bestTask.gz, true);
+          }
+        } else {
+          const allowAdj = bestTask.requireCenter ? !this.world.isWalkable(bestTask.gx, bestTask.gz) : true;
+          path = this.world.findPathAStar(pg.gx, pg.gz, bestTask.gx, bestTask.gz, allowAdj);
+        }
+      }
+
       if (path && path.length > 0) {
         p.path = path;
       } else if (path && path.length === 0) {
@@ -1451,13 +1602,13 @@ export class PlayerBot {
           gz: bestTask.gz,
           botAction: bestTask.action,
           botTool: bestTask.tool,
-          isBotCollect: bestTask.action === 'collect',
+          isBotCollect: isCollect,
           dropUid: bestTask.dropUid,
         });
         return;
       } else {
-        if (bestTask.action === 'collect' && bestTask.dropUid !== undefined) {
-          this.skipTiles.set(`drop_${bestTask.dropUid}`, now + 10000);
+        if (isCollect && bestTask.dropUid !== undefined) {
+          this.onDropPickupFailed(bestTask.dropUid, bestTask.gx, bestTask.gz);
         } else {
           this.skipTile(bestTask.gx, bestTask.gz, 10000);
         }
@@ -1473,7 +1624,7 @@ export class PlayerBot {
         interactOnArrive: true,
         isBotTask: true,
         requireCenter: Boolean(bestTask.requireCenter),
-        isBotCollect: bestTask.action === 'collect',
+        isBotCollect: isCollect,
         dropUid: bestTask.dropUid,
         botAction: bestTask.action,
         botTool: bestTask.tool,

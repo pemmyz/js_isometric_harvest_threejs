@@ -1005,7 +1005,11 @@ export class PlayerController {
             this.moveTarget.stuckTimer = (this.moveTarget.stuckTimer || 0) + dt;
             if (this.moveTarget.stuckTimer > 0.35) {
               if (this.options.botMode && this.moveTarget.gx !== undefined && !this.moveTarget.isBotSleep) {
-                this.bot.skipTile(this.moveTarget.gx, this.moveTarget.gz, 10000);
+                if (this.moveTarget.isBotCollect && this.moveTarget.dropUid !== undefined) {
+                  this.bot.onDropPickupFailed(this.moveTarget.dropUid, this.moveTarget.gx, this.moveTarget.gz);
+                } else {
+                  this.bot.skipTile(this.moveTarget.gx, this.moveTarget.gz, 10000);
+                }
               }
               this.path = [];
               this.moveTarget = null;
@@ -1271,7 +1275,15 @@ export class PlayerController {
           this.p2.moveTarget.stuckTimer = (this.p2.moveTarget.stuckTimer || 0) + dt;
           if (this.p2.moveTarget.stuckTimer > 0.35) {
             if (!this.p2.moveTarget.isBotSleep && this.p2.moveTarget.gx !== undefined) {
-              this.p2Bot.skipTile(this.p2.moveTarget.gx, this.p2.moveTarget.gz, 10000);
+              if (this.p2.moveTarget.isBotCollect && this.p2.moveTarget.dropUid !== undefined) {
+                this.p2Bot.onDropPickupFailed(
+                  this.p2.moveTarget.dropUid,
+                  this.p2.moveTarget.gx,
+                  this.p2.moveTarget.gz
+                );
+              } else {
+                this.p2Bot.skipTile(this.p2.moveTarget.gx, this.p2.moveTarget.gz, 10000);
+              }
             }
             this.p2.path = [];
             this.p2.moveTarget = null;
