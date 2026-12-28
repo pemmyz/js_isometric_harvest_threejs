@@ -59,6 +59,11 @@ export class UIManager {
     this._lastPrompt = null;
     this._chatEntries = new Map(); // msgId -> status span element
     this._srChatStatuses = new Map(); // msgId -> status span element
+    this._srChatBatches = {
+      notice: [],
+      loot: [],
+      coop: [],
+    };
     this.srChatOpen = true;
     this.srChatTab = 'all';
     this.srChatUnread = 0;
@@ -1409,19 +1414,25 @@ export class UIManager {
     const log = document.getElementById('sr-chat-log');
     if (!log || !text) return;
 
-    while (log.children.length >= 120) {
-      const oldest = log.firstChild;
+    const batchKey = Object.prototype.hasOwnProperty.call(this._srChatBatches, channel)
+      ? channel
+      : 'notice';
+    const batch = this._srChatBatches[batchKey];
+    const maxPerChannel = 100;
+
+    while (batch.length >= maxPerChannel) {
+      const oldest = batch.shift();
       if (oldest?.dataset?.msgId) {
         this._srChatStatuses.delete(oldest.dataset.msgId);
       }
-      log.removeChild(oldest);
+      oldest?.remove();
     }
 
     const row = document.createElement('div');
     row.className = `sr-chat-msg kind-${kind}`;
-    row.dataset.channel = channel;
+    row.dataset.channel = batchKey;
     if (id) row.dataset.msgId = id;
-    if (this.srChatTab !== 'all' && channel !== this.srChatTab) {
+    if (this.srChatTab !== 'all' && batchKey !== this.srChatTab) {
       row.classList.add('hidden');
     }
 
@@ -1448,8 +1459,11 @@ export class UIManager {
       row.appendChild(statusEl);
     }
 
+    batch.push(row);
     log.appendChild(row);
-    log.scrollTop = log.scrollHeight;
+    if (this.srChatTab === 'all' || batchKey === this.srChatTab) {
+      log.scrollTop = log.scrollHeight;
+    }
 
     if (!this.srChatOpen) {
       this.srChatUnread += 1;
