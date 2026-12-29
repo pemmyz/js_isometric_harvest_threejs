@@ -65,6 +65,7 @@ export class UIManager {
       coop: [],
     };
     this.srChatOpen = true;
+    this.srChatMode = 'normal'; // 'normal' | 'large' | 'off'
     this.srEnabledChannels = new Set(['notice', 'loot', 'coop']);
     this.srChatUnread = 0;
     this.onChatFocus = null;
@@ -1378,11 +1379,31 @@ export class UIManager {
     const arrow = document.getElementById('sr-chat-arrow');
     if (!root || !body || !btn) return;
 
-    this.srChatOpen = force !== null ? Boolean(force) : !this.srChatOpen;
+    if (force === 'normal' || force === 'large' || force === 'off') {
+      this.srChatMode = force;
+    } else if (force === true) {
+      this.srChatMode = 'normal';
+    } else if (force === false) {
+      this.srChatMode = 'off';
+    } else {
+      this.srChatMode =
+        this.srChatMode === 'normal'
+          ? 'large'
+          : this.srChatMode === 'large'
+            ? 'off'
+            : 'normal';
+    }
+
+    this.srChatOpen = this.srChatMode !== 'off';
+    const isLarge = this.srChatMode === 'large';
+
     body.classList.toggle('hidden', !this.srChatOpen);
     root.classList.toggle('collapsed', !this.srChatOpen);
+    root.classList.toggle('large', isLarge);
     btn.setAttribute('aria-expanded', String(this.srChatOpen));
-    if (arrow) arrow.textContent = this.srChatOpen ? '▾' : '▸';
+    if (arrow) {
+      arrow.textContent = !this.srChatOpen ? '▸' : isLarge ? '▴' : '▾';
+    }
 
     if (this.srChatOpen) {
       this.srChatUnread = 0;

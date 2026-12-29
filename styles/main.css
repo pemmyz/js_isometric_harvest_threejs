@@ -646,6 +646,7 @@ body {
 
 .sr-chat-log {
   height: 132px;
+  max-height: calc(100vh - 96px);
   overflow-y: auto;
   background: rgba(26, 17, 11, 0.86);
   border: 2px solid var(--wood-light);
@@ -656,6 +657,10 @@ body {
   gap: 3px;
   font-size: 11px;
   line-height: 1.35;
+}
+
+.sr-chat.large .sr-chat-log {
+  height: 264px;
 }
 
 .sr-chat-msg {
@@ -789,11 +794,11 @@ body {
 
 .mob-mb1-btn {
   display: none;
-  position: fixed;
-  left: 16px;
-  bottom: 16px;
-  width: 68px;
-  height: 68px;
+  position: absolute;
+  left: calc(100% + 8px);
+  bottom: 0;
+  width: 62px;
+  height: 62px;
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.28);
   background: rgba(255, 255, 255, 0.08);
@@ -818,17 +823,24 @@ body.is-fullscreen .mob-mb1-btn {
   display: flex;
 }
 
-body.is-fullscreen .sr-chat {
-  bottom: 92px;
-}
-
 @media (hover: none), (pointer: coarse), (max-width: 900px) {
   .mobile-controls {
     display: flex;
+    right: 8px;
+    bottom: 84px;
+    gap: 8px;
   }
 
   .mob-mb1-btn {
     display: flex;
+    left: calc(100% + 6px);
+    bottom: 52px;
+    width: 52px;
+    height: 52px;
+  }
+
+  .sr-chat.collapsed .mob-mb1-btn {
+    bottom: 0;
   }
 
   .controls-hint {
@@ -851,24 +863,49 @@ body.is-fullscreen .sr-chat {
     font-size: 11px;
   }
 
+  .hud-bottom {
+    left: min(calc(100vw - 387px), 426px);
+    right: auto;
+    bottom: 6px;
+    transform: none;
+    align-items: flex-end;
+    max-width: calc(100vw - 12px);
+  }
+
+  .quickbar {
+    padding: 4px;
+    gap: 3px;
+  }
+
   .quick-slot {
-    width: 40px;
-    height: 40px;
+    width: 34px;
+    height: 34px;
   }
 
   .slot-icon {
-    width: 26px;
-    height: 26px;
+    width: 22px;
+    height: 22px;
   }
 
   .sr-chat {
-    bottom: 92px;
-    width: 248px;
+    left: 6px;
+    bottom: 6px;
+    width: min(420px, calc(100vw - 393px));
+    min-width: 170px;
+  }
+
+  .sr-chat.collapsed {
+    width: auto;
+    min-width: 0;
   }
 
   .sr-chat-log {
     height: 98px;
     font-size: 10px;
+  }
+
+  .sr-chat.large .sr-chat-log {
+    height: 196px;
   }
 }
 
@@ -1406,6 +1443,10 @@ body.ui-minimal .sr-chat {
   width: 252px;
 }
 
+body.ui-minimal .sr-chat.collapsed {
+  width: auto;
+}
+
 body.ui-minimal .sr-chat-toggle {
   padding: 2px 6px;
   font-size: 10px;
@@ -1426,6 +1467,10 @@ body.ui-minimal .sr-chat-body {
 body.ui-minimal .sr-chat-log {
   height: 92px;
   font-size: 10px;
+}
+
+body.ui-minimal .sr-chat.large .sr-chat-log {
+  height: 184px;
 }
 
 body.ui-minimal .quickbar {
@@ -1454,4 +1499,99 @@ body.ui-minimal .context-prompt {
   padding: 3px 9px;
   font-size: 11px;
   background: rgba(34, 21, 13, 0.74);
+}
+
+@media (hover: none), (pointer: coarse), (max-width: 900px) {
+  body.ui-minimal .quickbar {
+    padding: 4px;
+    gap: 3px;
+  }
+
+  body.ui-minimal .quick-slot {
+    width: 34px;
+    height: 34px;
+  }
+
+  body.ui-minimal .slot-icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  body.ui-minimal .sr-chat {
+    width: min(420px, calc(100vw - 393px));
+    min-width: 170px;
+  }
+
+  body.ui-minimal .sr-chat.collapsed {
+    width: auto;
+    min-width: 0;
+  }
+
+  body.ui-minimal .context-prompt {
+    bottom: 118px;
+  }
+}
+
+@media (max-width: 680px) {
+  .mobile-controls {
+    bottom: 134px;
+    right: 6px;
+    gap: 6px;
+  }
+
+  .mob-mb1-btn {
+    width: 46px;
+    height: 46px;
+    left: calc(100% + 6px);
+    bottom: 82px;
+  }
+
+  .sr-chat.collapsed .mob-mb1-btn {
+    bottom: 0;
+  }
+
+  .hud-bottom {
+    left: calc(100vw - 182px);
+    right: 6px;
+  }
+
+  .water-gauge-wrap .bar-track.small {
+    width: 52px;
+  }
+
+  .quickbar,
+  body.ui-minimal .quickbar {
+    display: grid;
+    grid-template-columns: repeat(5, 30px);
+    gap: 3px;
+    padding: 4px;
+  }
+
+  .quick-slot,
+  body.ui-minimal .quick-slot {
+    width: 30px;
+    height: 30px;
+  }
+
+  .slot-icon,
+  body.ui-minimal .slot-icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .sr-chat,
+  body.ui-minimal .sr-chat {
+    width: calc(100vw - 188px);
+    min-width: 0;
+  }
+
+  .sr-chat.collapsed,
+  body.ui-minimal .sr-chat.collapsed {
+    width: auto;
+  }
+
+  .sr-chat-header,
+  .sr-chat-tabs {
+    flex-wrap: wrap;
+  }
 }

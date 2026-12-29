@@ -303,13 +303,6 @@
     <!-- Splitscreen Co-op Divider -->
     <div id="splitscreen-divider" class="splitscreen-divider hidden" aria-hidden="true"></div>
 
-    <!-- Bottom-Left Transparent Lightning MB1 Button (Mobile / Fullscreen) -->
-    <button id="btn-mob-mb1" class="mob-mb1-btn" title="Left Click / Action (MB1)" aria-label="Primary Click Action">
-      <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
-        <path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z" fill="currentColor" />
-      </svg>
-    </button>
-
     <!-- Mobile / Touch Action Buttons -->
     <div id="mobile-controls" class="mobile-controls">
       <button id="btn-mob-run" class="mob-btn" title="Toggle Run">🏃<span>Run</span></button>
@@ -320,7 +313,7 @@
     <!-- Bottom Left: Silkroad-Style Chat & Notifications -->
     <div id="silkroad-chat" class="sr-chat" aria-label="Chat and Notifications">
       <div class="sr-chat-header">
-        <button id="btn-sr-chat-toggle" class="sr-chat-toggle" type="button" aria-expanded="true" aria-controls="sr-chat-body" title="Toggle Chat (C)">
+        <button id="btn-sr-chat-toggle" class="sr-chat-toggle" type="button" aria-expanded="true" aria-controls="sr-chat-body" title="Toggle Chat: Normal / Large / Off (C)">
           <span>💬 Chat</span>
           <span id="sr-chat-unread" class="sr-chat-unread hidden">0</span>
           <span id="sr-chat-arrow" class="sr-chat-arrow">▾</span>
@@ -339,6 +332,13 @@
           <button type="button" id="btn-sr-chat-send" class="retro-btn small primary">Send</button>
         </div>
       </div>
+
+      <!-- Transparent Lightning MB1 Button on Right Side of Chat (Mobile / Fullscreen) -->
+      <button id="btn-mob-mb1" class="mob-mb1-btn" title="Left Click / Action (MB1)" aria-label="Primary Click Action">
+        <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+          <path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z" fill="currentColor" />
+        </svg>
+      </button>
     </div>
 
     <!-- Bottom Center: Quickbar & Water Gauge -->
