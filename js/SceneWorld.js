@@ -44,6 +44,7 @@ export class SceneWorld {
 
     this.pondShimmerMesh = null;
     this.tileObjects = new Map(); // idx -> THREE.Object3D
+    this.fadedTreeObjs = new Set();
     this.dropMeshes = new Map();  // uid -> THREE.Mesh
     this.lanternLights = new Map();
 
@@ -114,6 +115,10 @@ export class SceneWorld {
       this.options.disableShadows !== newOptions.disableShadows;
 
     this.options = { ...DEFAULT_OPTIONS, ...newOptions };
+
+    if (!this.options.transparentTreesBehindPlayer) {
+      this._clearFadedTrees();
+    }
 
     if (needsShadowUpdate && this.sunLight) {
       this.sunLight.castShadow = !this.options.disableShadows;
@@ -635,6 +640,7 @@ export class SceneWorld {
       light.visible = !active && !this.options.disableExtraLights;
     }
     if (active) {
+      this._clearFadedTrees();
       this.setHoverTiles([]);
       this.setFocusTile(0, 0, false);
       this.setWalkMarker(0, 0, false);
@@ -878,6 +884,7 @@ export class SceneWorld {
     }
     this.chunkGroups.clear();
     this.tileObjects.clear();
+    this.fadedTreeObjs.clear();
     this.builtChunks.clear();
     this.visibleChunks.clear();
     this.activeTrees.clear();
@@ -935,6 +942,7 @@ export class SceneWorld {
     if (prev) {
       if (prev.parent) prev.parent.remove(prev);
       this.tileObjects.delete(idx);
+      this.fadedTreeObjs.delete(prev);
     }
     const prevLight = this.lanternLights.get(idx);
     if (prevLight) {
@@ -981,6 +989,75 @@ export class SceneWorld {
     }
   }
 
+  _setTreeFaded(obj, faded) {
+    if (!obj || Boolean(obj.userData.isFaded) === faded) return;
+    obj.userData.isFaded = faded;
+    for (const child of obj.children) {
+      if (!child.isMesh) continue;
+      const mat = faded ? child.userData.fadeMat : child.userData.opaqueMat;
+      if (mat) {
+        child.material = mat;
+        child.renderOrder = faded ? 1 : 0;
+      }
+    }
+  }
+
+  _clearFadedTrees() {
+    if (this.fadedTreeObjs.size === 0) return;
+    for (const obj of this.fadedTreeObjs) {
+      this._setTreeFaded(obj, false);
+    }
+    this.fadedTreeObjs.clear();
+  }
+
+  _isPlayerBehindTree(px, pz, tx, tz, treeScale) {
+    const dx = tx - px;
+    const dz = tz - pz;
+    const sum = dx + dz;
+    if (sum <= 0.05) return false;
+    const sx = Math.abs(dx - dz) * 0.7071;
+    if (sx > 0.68 * treeScale + 0.42) return false;
+    const syTop = 2.05 * treeScale * 0.804 - sum * 0.4204;
+    return syTop > -0.15;
+  }
+
+  _updateTransparentTrees(playerWx, playerWz) {
+    if (!this.options.transparentTreesBehindPlayer || this.inInterior) {
+      this._clearFadedTrees();
+      return;
+    }
+
+    const checkers = [[playerWx, playerWz]];
+    if (this.player2Group?.visible) {
+      checkers.push([this.player2Group.position.x, this.player2Group.position.z]);
+    }
+
+    const nextFaded = new Set();
+    for (const [px, pz] of checkers) {
+      const pg = this.worldToGrid(px, pz);
+      for (let dz = -1; dz <= 4; dz++) {
+        for (let dx = -1; dx <= 4; dx++) {
+          const tile = this.world.getTile(pg.gx + dx, pg.gz + dz);
+          if (!tile?.tree || tile.tree.isStump) continue;
+          const obj = this.tileObjects.get(tile.gz * this.world.size + tile.gx);
+          if (!obj) continue;
+          const scale = TREE_TYPES[tile.tree.type]?.scale ?? 1.0;
+          if (this._isPlayerBehindTree(px, pz, obj.position.x, obj.position.z, scale)) {
+            nextFaded.add(obj);
+            this._setTreeFaded(obj, true);
+          }
+        }
+      }
+    }
+
+    for (const obj of this.fadedTreeObjs) {
+      if (!nextFaded.has(obj)) {
+        this._setTreeFaded(obj, false);
+      }
+    }
+    this.fadedTreeObjs = nextFaded;
+  }
+
   _createTreeObject(tree) {
     const def = TREE_TYPES[tree.type];
     const group = new THREE.Group();
@@ -1007,9 +1084,17 @@ export class SceneWorld {
       return group;
     }
 
-    const barkMat = this._getMat(`${pix ? 'bark_pix_' : 'bark_'}${def.bark}`, () =>
+    const barkKey = `${pix ? 'bark_pix_' : 'bark_'}${def.bark}`;
+    const barkMat = this._getMat(barkKey, () =>
       this._applyStencil(new THREE.MeshLambertMaterial({
         map: this.atlas.getMaterialTexture(pix ? 'bark_pixel' : 'bark', def.bark),
+      }), 1)
+    );
+    const barkFadeMat = this._getMat(`fade_${barkKey}`, () =>
+      this._applyStencil(new THREE.MeshLambertMaterial({
+        map: this.atlas.getMaterialTexture(pix ? 'bark_pixel' : 'bark', def.bark),
+        transparent: true,
+        opacity: 0.58,
       }), 1)
     );
 
@@ -1021,9 +1106,17 @@ export class SceneWorld {
       leafColor = tree.type === 'golden' ? '#e6c665' : '#4a7a68';
     }
 
-    const leafMat = this._getMat(`${pix ? 'leaf_pix_' : 'leaf_'}${leafColor}`, () =>
+    const leafKey = `${pix ? 'leaf_pix_' : 'leaf_'}${leafColor}`;
+    const leafMat = this._getMat(leafKey, () =>
       this._applyStencil(new THREE.MeshLambertMaterial({
         map: this.atlas.getMaterialTexture(pix ? 'foliage_pixel' : 'foliage', leafColor),
+      }), 1)
+    );
+    const leafFadeMat = this._getMat(`fade_${leafKey}`, () =>
+      this._applyStencil(new THREE.MeshLambertMaterial({
+        map: this.atlas.getMaterialTexture(pix ? 'foliage_pixel' : 'foliage', leafColor),
+        transparent: true,
+        opacity: 0.58,
       }), 1)
     );
 
@@ -1036,6 +1129,8 @@ export class SceneWorld {
     trunk.position.y = trunkH / 2;
     trunk.castShadow = !this.options.disableShadows;
     trunk.receiveShadow = !this.options.disableShadows;
+    trunk.userData.opaqueMat = barkMat;
+    trunk.userData.fadeMat = barkFadeMat;
     group.add(trunk);
 
     if (pix) {
@@ -1054,6 +1149,8 @@ export class SceneWorld {
           b.scale.set(s, s, s);
           b.position.y = y;
           b.castShadow = !this.options.disableShadows;
+          b.userData.opaqueMat = leafMat;
+          b.userData.fadeMat = leafFadeMat;
           group.add(b);
         }
       } else {
@@ -1064,6 +1161,8 @@ export class SceneWorld {
         base.scale.set(s, s, s);
         base.position.y = trunkH + 0.36 * s;
         base.castShadow = !this.options.disableShadows;
+        base.userData.opaqueMat = leafMat;
+        base.userData.fadeMat = leafFadeMat;
         const top = new THREE.Mesh(
           this._getGeo('pix_crown_2', () => new THREE.BoxGeometry(0.76, 0.42, 0.76)),
           leafMat
@@ -1071,6 +1170,8 @@ export class SceneWorld {
         top.scale.set(s, s, s);
         top.position.y = trunkH + 0.86 * s;
         top.castShadow = castSh;
+        top.userData.opaqueMat = leafMat;
+        top.userData.fadeMat = leafFadeMat;
         group.add(base, top);
       }
       return group;
@@ -1086,6 +1187,8 @@ export class SceneWorld {
         cone.scale.set(s, s, s);
         cone.position.y = trunkH * 0.8 + i * (this.options.lowPolyGeometry ? 0.72 : 0.55) * s;
         cone.castShadow = !this.options.disableShadows;
+        cone.userData.opaqueMat = leafMat;
+        cone.userData.fadeMat = leafFadeMat;
         group.add(cone);
       }
     } else {
@@ -1096,6 +1199,8 @@ export class SceneWorld {
       crown1.scale.set(s, s, s);
       crown1.position.y = trunkH + 0.45 * s;
       crown1.castShadow = !this.options.disableShadows;
+      crown1.userData.opaqueMat = leafMat;
+      crown1.userData.fadeMat = leafFadeMat;
       group.add(crown1);
 
       if (!this.options.lowPolyGeometry) {
@@ -1106,6 +1211,8 @@ export class SceneWorld {
         crown2.scale.set(s, s, s);
         crown2.position.set(0.24 * s, trunkH + 0.72 * s, -0.15 * s);
         crown2.castShadow = !this.options.disableShadows;
+        crown2.userData.opaqueMat = leafMat;
+        crown2.userData.fadeMat = leafFadeMat;
         group.add(crown2);
       }
     }
@@ -1530,6 +1637,8 @@ export class SceneWorld {
         }
       }
     }
+
+    this._updateTransparentTrees(playerWx, playerWz);
 
     // 2. Active Tree Hit-Flash & Falling Animations
     for (const tile of this.activeTrees) {
