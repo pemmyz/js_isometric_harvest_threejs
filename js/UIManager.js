@@ -1769,6 +1769,23 @@ export class UIManager {
     document.getElementById('weather-text').textContent =
       season.id === 'winter' ? 'Frosty' : s.isRaining ? '🌧️ Rain' : 'Clear';
 
+    const gridEl = document.getElementById('grid-pos-text');
+    if (gridEl) {
+      const pos = s.getPlayerState ? s.getPlayerState() : s.playerPos;
+      if (pos && Number.isFinite(pos.wx) && Number.isFinite(pos.wz)) {
+        if (pos.inInterior) {
+          gridEl.textContent = '🏡 Cabin';
+        } else {
+          const half = (s.world?.size || BASE_WORLD_SIZE) / 2;
+          const gx = Math.floor(pos.wx + half);
+          const gz = Math.floor(pos.wz + half);
+          gridEl.textContent = `📍 ${gx}, ${gz}`;
+        }
+      } else {
+        gridEl.textContent = '📍 --, --';
+      }
+    }
+
     const sel = s.getSelectedItem();
     const waterWrap = document.getElementById('water-gauge-wrap');
     if (sel?.id === 'watering_can') {
