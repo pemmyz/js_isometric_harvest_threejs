@@ -1372,6 +1372,26 @@ export class UIManager {
     document.getElementById('coop-qr-panel')?.classList.add('hidden');
   }
 
+  bringFloatingPanelToTop(el) {
+    if (!el) return;
+    if (!this._floatingPanelOrder) {
+      this._floatingPanelOrder = [
+        document.querySelector('.hud-top-left-stack'),
+        document.getElementById('p2-hud-stack'),
+        document.getElementById('silkroad-chat'),
+      ].filter(Boolean);
+    }
+    const idx = this._floatingPanelOrder.indexOf(el);
+    if (idx !== -1) {
+      this._floatingPanelOrder.splice(idx, 1);
+    }
+    this._floatingPanelOrder.push(el);
+    const baseZ = 21;
+    this._floatingPanelOrder.forEach((panel, i) => {
+      panel.style.zIndex = String(baseZ + i);
+    });
+  }
+
   toggleSilkroadChat(force = null) {
     const root = document.getElementById('silkroad-chat');
     const body = document.getElementById('sr-chat-body');
@@ -1406,6 +1426,7 @@ export class UIManager {
     }
 
     if (this.srChatOpen) {
+      this.bringFloatingPanelToTop(root);
       this.srChatUnread = 0;
       const badge = document.getElementById('sr-chat-unread');
       if (badge) {

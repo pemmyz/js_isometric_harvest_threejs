@@ -205,6 +205,11 @@ ui.onStatsToggle = (isOpen) => {
 ui.onOptionsChange = (newOpts) => {
   const wasDev = isDevModeActive(gameOptions);
   gameOptions = { ...newOpts };
+  if (!wasDev && isDevModeActive(gameOptions)) {
+    gameOptions.runToggle = true;
+    systems.upgradeAllToolsToMax();
+    systems.buyAllStoreItems(10);
+  }
   ui.options = { ...gameOptions };
   localStorage.setItem(OPTIONS_KEY, JSON.stringify(gameOptions));
   audio.setMuted(Boolean(gameOptions.soundMuted));
@@ -212,10 +217,6 @@ ui.onOptionsChange = (newOpts) => {
   applyRendererQuality();
   sceneWorld.applyOptions(gameOptions);
   player.setOptions(gameOptions);
-  if (!wasDev && isDevModeActive(gameOptions)) {
-    systems.upgradeAllToolsToMax();
-    systems.buyAllStoreItems(10);
-  }
   syncLayoutClasses();
   syncBotMenuUI();
   syncP2BotMenuUI();
@@ -235,6 +236,7 @@ ui.onDevModeToggle = (enable) => {
       devNoTired: true,
       devUnlimitedSeeds: true,
       botMode: true,
+      runToggle: true,
     };
     botSettings = {
       ...botSettings,
@@ -265,7 +267,7 @@ ui.onDevModeToggle = (enable) => {
     syncP2BotMenuUI();
     ui.refreshAll();
     ui.refreshP2HUD(player.p2);
-    ui.toast('DEV Mode enabled! Tools maxed, all store items & seeds stocked, 6×6 Bot Mode active.', 'good');
+    ui.toast('DEV Mode enabled! Tools maxed, all store items & seeds stocked, Run & 6×6 Bot Mode active.', 'good');
   } else {
     gameOptions = {
       ...gameOptions,
@@ -273,6 +275,7 @@ ui.onDevModeToggle = (enable) => {
       devNoTired: false,
       devUnlimitedSeeds: false,
       botMode: false,
+      runToggle: false,
     };
     localStorage.setItem(OPTIONS_KEY, JSON.stringify(gameOptions));
     ui.options = { ...gameOptions };
@@ -893,6 +896,9 @@ botTabBtn.addEventListener('click', () => {
   botPanel.classList.toggle('hidden', !opening);
   botTabBtn.setAttribute('aria-expanded', String(opening));
   botTabArrow.textContent = opening ? '▴' : '▾';
+  if (opening) {
+    ui.bringFloatingPanelToTop(document.querySelector('.hud-top-left-stack'));
+  }
 });
 
 botToggleBtn.addEventListener('click', () => {
@@ -997,6 +1003,9 @@ p2BotTabBtn?.addEventListener('click', () => {
   p2BotPanel.classList.toggle('hidden', !opening);
   p2BotTabBtn.setAttribute('aria-expanded', String(opening));
   p2BotTabArrow.textContent = opening ? '▴' : '▾';
+  if (opening) {
+    ui.bringFloatingPanelToTop(document.getElementById('p2-hud-stack'));
+  }
 });
 
 p2BotToggleBtn?.addEventListener('click', () => {
