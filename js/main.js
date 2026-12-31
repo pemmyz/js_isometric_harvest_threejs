@@ -33,6 +33,7 @@ const CACHED_ASSET_PATHS = [
   './js/SceneWorld.js',
   './js/TextureAtlas.js',
   './js/UIManager.js',
+  './js/UIModals.js',
   './js/WorldState.js',
 ];
 
@@ -207,6 +208,13 @@ ui.onOptionsChange = (newOpts) => {
   gameOptions = { ...newOpts };
   if (!wasDev && isDevModeActive(gameOptions)) {
     gameOptions.runToggle = true;
+    botSettings = {
+      ...botSettings,
+      autoHarvest: false,
+      autoWater: false,
+    };
+    localStorage.setItem(BOT_SETTINGS_KEY, JSON.stringify(botSettings));
+    player.setBotSettings(botSettings);
     systems.upgradeAllToolsToMax();
     systems.buyAllStoreItems(10);
   }
@@ -244,9 +252,9 @@ ui.onDevModeToggle = (enable) => {
       mineRocks: true,
       clearProps: true,
       tillSoil: true,
-      autoHarvest: true,
+      autoHarvest: false,
       autoPlant: true,
-      autoWater: true,
+      autoWater: false,
       autoCollect: true,
       autoSleep: true,
       continuousMode: true,
