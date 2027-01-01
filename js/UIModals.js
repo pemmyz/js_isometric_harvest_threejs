@@ -4,6 +4,8 @@ import {
   CROPS,
   ITEMS,
   MAP_SIZES,
+  MAX_CUSTOM_MAP_SIZE,
+  MIN_CUSTOM_MAP_SIZE,
   OPTION_META,
   ROCK_TYPES,
   SEASONS,
@@ -22,7 +24,9 @@ export class UIModals {
     this.inspectedSlot = null;
     this.currentBagPage = 0;
     this.shopTab = 'buy';
-    this.selectedMapScale = 1;
+    this.selectedMapSize = BASE_WORLD_SIZE;
+    this.isCustomMapSize = false;
+    this._customMapBound = false;
     this._confirmAction = null;
     this._rateTracker = {
       lastSampleT: -Infinity,
@@ -62,6 +66,11 @@ export class UIModals {
     const h = Math.floor((totalSec % 86400) / 3600);
     const m = Math.floor((totalSec % 3600) / 60);
     return `${d}d ${h}h ${String(m).padStart(2, '0')}m`;
+  }
+
+  _formatScaleText(mapSize) {
+    const rawScale = mapSize / BASE_WORLD_SIZE;
+    return Number.isInteger(rawScale) ? `${rawScale}x` : `${rawScale.toFixed(1)}x`;
   }
 
   _countMapClearedAndPlanted() {
@@ -263,7 +272,8 @@ export class UIModals {
     const w = s.world;
     const tiles = w?.tiles || [];
     const size = w?.size || BASE_WORLD_SIZE;
-    const scale = Math.max(1, Math.round(size / BASE_WORLD_SIZE));
+    const rawScale = size / BASE_WORLD_SIZE;
+    const scale = Number.isInteger(rawScale) ? rawScale : Number(rawScale.toFixed(1));
     const slotIdx = w?.activeSlot ?? 0;
     const slotBytes = WorldState.getSlotSize(slotIdx);
     const storage = WorldState.getStorageUsage();
@@ -695,61 +705,163 @@ export class UIModals {
     }
   }
 
-  _renderMapSizePicker() {
-    const container = document.getElementById('map-size-options');
-    if (!container) return;
-    container.innerHTML = '';
+  _bindCustomMapInput() {
+    if (this._customMapBound) return;
+    this._customMapBound = true;
 
-    for (const opt of MAP_SIZES) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `retro-btn small map-size-btn ${this.selectedMapScale === opt.scale ? 'active' : ''}`;
-      btn.textContent = opt.label;
-      btn.title = `${opt.size}×${opt.size} tiles`;
-      btn.addEventListener('click', () => {
-        this.selectedMapScale = opt.scale;
-        this.renderSaveSlots();
-      });
-      container.appendChild(btn);
+    const customBtn = document.getElementById('btn-map-size-custom');
+    const input = document.getElementById('custom-map-size-input');
+    const mirror = document.getElementById('custom-map-size-mirror');
+
+    customBtn?.addEventListener('click', () => {
+      this.isCustomMapSize = true;
+      this.renderSaveSlots();
+      input?.focus();
+      input?.select();
+    });
+
+    input?.addEventListener('input', () => {
+      const parsed = parseInt(input.value, 10);
+      if (!Number.isFinite(parsed)) return;
+      const clamped = Math.max(MIN_CUSTOM_MAP_SIZE, Math.min(MAX_CUSTOM_MAP_SIZE, parsed));
+      this.isCustomMapSize = true;
+      this.selectedMapSize = clamped;
+      if (mirror) mirror.textContent = String(clamped);
+      this._renderMapSizePicker();
+      this._renderSaveSlotCards();
+    });
+
+    input?.addEventListener('change', () => {
+      const parsed = parseInt(input.value, 10);
+      const clamped = Number.isFinite(parsed)
+        ? Math.max(MIN_CUSTOM_MAP_SIZE, Math.min(MAX_CUSTOM_MAP_SIZE, parsed))
+        : MIN_CUSTOM_MAP_SIZE;
+      this.isCustomMapSize = true;
+      this.selectedMapSize = clamped;
+      input.value = String(clamped);
+      if (mirror) mirror.textContent = String(clamped);
+      this.renderSaveSlots();
+    });
+  }
+
+  _renderMapSizePicker() {
+    this._bindCustomMapInput();
+
+    const container = document.getElementById('map-size-options');
+    if (container) {
+      container.innerHTML = '';
+
+      for (const opt of MAP_SIZES) {
+        const analysis = WorldState.getSaveSpaceAnalysis(opt.size);
+        const isSelected = !this.isCustomMapSize && this.selectedMapSize === opt.size;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `retro-btn small map-size-btn ${analysis.fits ? 'has-space' : 'no-space'} ${isSelected ? 'active' : ''}`;
+        btn.textContent = opt.label;
+        btn.title = `${opt.size}×${opt.size} tiles • Save ~${this.formatBytes(analysis.target.initialBytes)} (Max ~${this.formatBytes(analysis.target.worstCaseBytes)})`;
+        btn.addEventListener('click', () => {
+          this.isCustomMapSize = false;
+          this.selectedMapSize = opt.size;
+          this.renderSaveSlots();
+        });
+        container.appendChild(btn);
+      }
+    }
+
+    const customAnalysis = WorldState.getSaveSpaceAnalysis(this.selectedMapSize);
+    const customBtn = document.getElementById('btn-map-size-custom');
+    const customInput = document.getElementById('custom-map-size-input');
+    const customMirror = document.getElementById('custom-map-size-mirror');
+
+    if (customBtn) {
+      customBtn.classList.toggle('active', this.isCustomMapSize);
+      customBtn.classList.toggle('has-space', customAnalysis.fits);
+      customBtn.classList.toggle('no-space', !customAnalysis.fits);
+    }
+    if (customInput && document.activeElement !== customInput) {
+      customInput.value = String(this.selectedMapSize);
+    }
+    if (customMirror) {
+      customMirror.textContent = String(this.selectedMapSize);
+    }
+
+    const statusEl = document.getElementById('map-space-status');
+    if (statusEl) {
+      statusEl.className = `map-space-status ${customAnalysis.fits ? 'has-space' : 'no-space'}`;
+      const scaleText = this._formatScaleText(this.selectedMapSize);
+      const leftText = customAnalysis.remainingSafeBytes >= 0
+        ? this.formatBytes(customAnalysis.remainingSafeBytes)
+        : `0 B (over by ${this.formatBytes(Math.abs(customAnalysis.remainingSafeBytes))})`;
+
+      statusEl.innerHTML = `
+        <span>
+          ${this.selectedMapSize}×${this.selectedMapSize} (${scaleText}) •
+          Save takes: <strong>~${this.formatBytes(customAnalysis.target.initialBytes)}</strong>
+          (Max ~${this.formatBytes(customAnalysis.target.worstCaseBytes)})
+        </span>
+        <span>
+          Space left: <strong>${leftText}</strong> / ${this.formatBytes(customAnalysis.quotaBytes)} •
+          ${customAnalysis.fits ? '✅ Fits' : '❌ No space left'}
+        </span>
+      `;
     }
   }
 
-  renderSaveSlots() {
-    this._renderMapSizePicker();
+  _renderSaveSlotCards() {
     const list = document.getElementById('save-slots-list');
     if (!list) return;
     list.innerHTML = '';
+
+    const analysis = WorldState.getSaveSpaceAnalysis(this.selectedMapSize);
+    const scaleText = this._formatScaleText(this.selectedMapSize);
 
     for (let i = 0; i < SAVE_SLOTS_COUNT; i++) {
       const summary = WorldState.getSlotSummary(i);
       const card = document.createElement('div');
 
       if (!summary) {
-        const chosen = MAP_SIZES.find((m) => m.scale === this.selectedMapScale) || MAP_SIZES[0];
+        const spaceClass = analysis.fits ? 'has-space' : 'no-space';
+        const leftText = analysis.remainingSafeBytes >= 0
+          ? this.formatBytes(analysis.remainingSafeBytes)
+          : '0 B';
+
         card.className = 'save-slot-card empty';
         card.innerHTML = `
           <div>
             <div class="save-slot-title">Save Slot ${i + 1} — Empty</div>
-            <div class="save-slot-stats">New map size: 🗺️ ${chosen.label} (${chosen.size}×${chosen.size})</div>
+            <div class="save-slot-stats">
+              New map: 🗺️ ${scaleText} (${this.selectedMapSize}×${this.selectedMapSize}) •
+              Est. Save: ~${this.formatBytes(analysis.target.initialBytes)} (Max ~${this.formatBytes(analysis.target.worstCaseBytes)})
+            </div>
+            <div class="save-slot-space ${spaceClass}">
+              ${analysis.fits
+                ? `🟢 Space available (${leftText} left)`
+                : `🔴 No space left (needs ~${this.formatBytes(analysis.target.worstCaseBytes)} max, ${leftText} left)`}
+            </div>
           </div>
           <div class="save-slot-actions">
-            <button class="retro-btn primary" data-new>🌱 New ${chosen.scale}x Game</button>
+            <button class="retro-btn ${analysis.fits ? 'primary' : 'danger'}" data-new ${!analysis.fits ? 'disabled' : ''}>
+              🌱 New ${scaleText} Game
+            </button>
           </div>
         `;
         card.querySelector('[data-new]').addEventListener('click', () => {
-          if (this.ui.onSelectNewSlot) this.ui.onSelectNewSlot(i, this.selectedMapScale);
+          if (this.ui.onSelectNewSlot) this.ui.onSelectNewSlot(i, this.selectedMapSize);
         });
       } else {
         const season = SEASONS[(summary.seasonIdx || 0) % SEASONS.length];
         const timeStr = this.ui.formatPlaytime(summary.playtimeSeconds);
         const mapSize = summary.size || BASE_WORLD_SIZE;
-        const mapScale = Math.max(1, Math.round(mapSize / BASE_WORLD_SIZE));
+        const slotScaleText = this._formatScaleText(mapSize);
+        const slotBytes = WorldState.getSlotSize(i);
+        const slotMaxBytes = WorldState.estimateMapSaveSize(mapSize).worstCaseBytes;
         card.className = 'save-slot-card';
         card.innerHTML = `
           <div>
             <div class="save-slot-title">Save Slot ${i + 1} — ${season.icon} ${season.name} Day ${summary.day}</div>
             <div class="save-slot-stats">
-              <span>🗺️ ${mapScale}x (${mapSize}×${mapSize})</span>
+              <span>🗺️ ${slotScaleText} (${mapSize}×${mapSize})</span>
+              <span>💾 ${this.formatBytes(slotBytes)} (Max ~${this.formatBytes(slotMaxBytes)})</span>
               <span>⏱ ${timeStr}</span>
               <span>📅 ${summary.totalDaysPassed} Days Past</span>
               <span>🪙 ${summary.gold} G</span>
@@ -780,6 +892,11 @@ export class UIModals {
     }
 
     this._renderStorageUsage();
+  }
+
+  renderSaveSlots() {
+    this._renderMapSizePicker();
+    this._renderSaveSlotCards();
   }
 
   _renderStorageUsage() {

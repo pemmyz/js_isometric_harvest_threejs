@@ -621,6 +621,23 @@
       <div class="map-size-picker" role="group" aria-label="Map Size">
         <span class="map-size-label">🗺️ Map Size:</span>
         <div id="map-size-options" class="map-size-options"></div>
+        <div class="custom-map-size-row">
+          <button type="button" id="btn-map-size-custom" class="retro-btn small map-size-btn">✏️ Custom</button>
+          <label class="custom-map-size-label" for="custom-map-size-input">
+            Tiles:
+            <input
+              type="number"
+              id="custom-map-size-input"
+              class="retro-input custom-map-size-input"
+              min="72"
+              max="1200"
+              step="1"
+              value="72"
+            />
+            × <span id="custom-map-size-mirror">72</span>
+          </label>
+        </div>
+        <div id="map-space-status" class="map-space-status" aria-live="polite"></div>
       </div>
       <div id="save-slots-list" class="save-slots-list"></div>
       <div id="storage-usage" class="storage-usage" aria-live="polite"></div>

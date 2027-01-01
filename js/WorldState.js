@@ -4,6 +4,7 @@ import {
   BASE_WORLD_SIZE,
   CROPS,
   ROCK_TYPES,
+  STORAGE_QUOTA_BYTES,
   TILE_STATE,
   TOTAL_BAG_SLOTS,
   TREE_TYPES,
@@ -1879,6 +1880,81 @@ export class WorldState {
       savesBytes,
       settingsBytes,
       totalBytes: savesBytes + settingsBytes,
+    };
+  }
+
+  static estimateMapSaveSize(mapSize = BASE_WORLD_SIZE) {
+    const size = Math.max(BASE_WORLD_SIZE, Math.floor(Number(mapSize) || BASE_WORLD_SIZE));
+    const tiles = size * size;
+    const usesGzip = typeof CompressionStream === 'function';
+    const initialBytes = usesGzip
+      ? Math.round(1200 + tiles * 0.42)
+      : Math.round(1200 + tiles * 1.15);
+    const worstCaseBytes = usesGzip
+      ? Math.round(1200 + tiles * 4.5)
+      : Math.round(1200 + tiles * 13.8);
+
+    return {
+      size,
+      tiles,
+      usesGzip,
+      initialBytes,
+      worstCaseBytes,
+    };
+  }
+
+  static getSaveSpaceAnalysis(targetMapSize = BASE_WORLD_SIZE) {
+    const usage = WorldState.getStorageUsage();
+    const slots = [];
+    let reservedSlotsBytes = 0;
+
+    for (let i = 0; i < SAVE_SLOTS_COUNT; i++) {
+      const summary = WorldState.getSlotSummary(i);
+      const actualBytes = WorldState.getSlotSize(i);
+      if (summary || actualBytes > 0) {
+        const mapSize = summary?.size || BASE_WORLD_SIZE;
+        const est = WorldState.estimateMapSaveSize(mapSize);
+        const reservedBytes = Math.max(actualBytes, est.worstCaseBytes);
+        reservedSlotsBytes += reservedBytes;
+        slots.push({
+          slotIdx: i,
+          occupied: true,
+          mapSize,
+          actualBytes,
+          reservedBytes,
+        });
+      } else {
+        slots.push({
+          slotIdx: i,
+          occupied: false,
+          mapSize: 0,
+          actualBytes: 0,
+          reservedBytes: 0,
+        });
+      }
+    }
+
+    const actualTotalUsed = usage.totalBytes;
+    const reservedTotalBytes = reservedSlotsBytes + usage.settingsBytes;
+    const remainingActualBytes = Math.max(0, STORAGE_QUOTA_BYTES - actualTotalUsed);
+    const remainingSafeBytes = STORAGE_QUOTA_BYTES - reservedTotalBytes;
+
+    const target = WorldState.estimateMapSaveSize(targetMapSize);
+    const fits =
+      remainingSafeBytes >= target.worstCaseBytes &&
+      remainingActualBytes >= target.initialBytes;
+
+    return {
+      quotaBytes: STORAGE_QUOTA_BYTES,
+      actualTotalUsed,
+      reservedSlotsBytes,
+      reservedTotalBytes,
+      remainingActualBytes,
+      remainingSafeBytes,
+      remainingAfterTargetBytes: remainingSafeBytes - target.worstCaseBytes,
+      target,
+      fits,
+      slots,
     };
   }
 

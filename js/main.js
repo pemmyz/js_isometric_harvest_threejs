@@ -1128,12 +1128,17 @@ ui.onManualSave = async () => {
 };
 
 // 6. Title Screen Save Slots (5 Local Slots)
-ui.onSelectNewSlot = (slotIdx, mapScale = ui.selectedMapScale || 1) => {
+ui.onSelectNewSlot = (slotIdx, mapSizeOrScale = ui.selectedMapSize || BASE_WORLD_SIZE) => {
   audio.unlock();
   setBotModeEnabled(false);
   setP2BotModeEnabled(false);
-  const scale = Number(mapScale || ui.selectedMapScale) || 1;
-  const size = BASE_WORLD_SIZE * scale;
+  const raw = Number(mapSizeOrScale || ui.selectedMapSize) || BASE_WORLD_SIZE;
+  const size = Math.max(
+    BASE_WORLD_SIZE,
+    raw >= BASE_WORLD_SIZE ? Math.floor(raw) : Math.floor(BASE_WORLD_SIZE * raw)
+  );
+  const rawScale = size / BASE_WORLD_SIZE;
+  const scaleStr = Number.isInteger(rawScale) ? `${rawScale}x` : `${rawScale.toFixed(1)}x`;
   worldState.activeSlot = slotIdx;
   worldState.generateNewWorld(undefined, size);
   systems.resetNewGame();
@@ -1155,9 +1160,9 @@ ui.onSelectNewSlot = (slotIdx, mapScale = ui.selectedMapScale || 1) => {
   worldState.saveToStorage(systems.exportState(), slotIdx).then((savedOk) => {
     ui.refreshStatsPanel();
     if (!savedOk) {
-      ui.toast(`Started ${scale}x (${size}×${size}), but storage is full — clear another slot to save.`, 'warn');
+      ui.toast(`Started ${scaleStr} (${size}×${size}), but storage is full — clear another slot to save.`, 'warn');
     } else {
-      ui.toast(`Slot ${slotIdx + 1}: New ${scale}x Homestead (${size}×${size}) started!`, 'good');
+      ui.toast(`Slot ${slotIdx + 1}: New ${scaleStr} Homestead (${size}×${size}) started!`, 'good');
     }
   });
 };
@@ -1191,7 +1196,7 @@ ui.onSelectLoadSlot = async (slotIdx) => {
       ui.toast(`Slot ${slotIdx + 1}: Loaded ${systems.getCurrentSeason().name} Day ${systems.day}.`, 'good');
     } else {
       ui.toast('Save data was unreadable. Starting a new homestead.', 'warn');
-      ui.onSelectNewSlot(slotIdx, ui.selectedMapScale || 1);
+      ui.onSelectNewSlot(slotIdx, ui.selectedMapSize || BASE_WORLD_SIZE);
     }
   } finally {
     isLoadingSlot = false;

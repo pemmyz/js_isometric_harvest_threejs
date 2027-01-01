@@ -61,12 +61,20 @@ export class UIManager {
     this._bindEvents();
   }
 
+  get selectedMapSize() {
+    return this.modals.selectedMapSize;
+  }
+
+  set selectedMapSize(value) {
+    this.modals.selectedMapSize = value;
+  }
+
   get selectedMapScale() {
-    return this.modals.selectedMapScale;
+    return this.modals.selectedMapSize / BASE_WORLD_SIZE;
   }
 
   set selectedMapScale(value) {
-    this.modals.selectedMapScale = value;
+    this.modals.selectedMapSize = Math.max(BASE_WORLD_SIZE, Math.round(value * BASE_WORLD_SIZE));
   }
 
   get shopTab() {
@@ -963,10 +971,11 @@ export class UIManager {
     sBadge.className = `season-badge ${season.id}`;
 
     const mapSize = s.world?.size || BASE_WORLD_SIZE;
-    const mapScale = Math.max(1, Math.round(mapSize / BASE_WORLD_SIZE));
+    const rawScale = mapSize / BASE_WORLD_SIZE;
+    const scaleStr = Number.isInteger(rawScale) ? `${rawScale}x` : `${rawScale.toFixed(1)}x`;
     const mapBadge = document.getElementById('map-size-badge');
     if (mapBadge) {
-      mapBadge.textContent = `🗺️ ${mapScale}x (${mapSize}×${mapSize})`;
+      mapBadge.textContent = `🗺️ ${scaleStr} (${mapSize}×${mapSize})`;
     }
 
     const devActive = Boolean(
