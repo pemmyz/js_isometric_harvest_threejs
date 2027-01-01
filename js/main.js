@@ -1132,6 +1132,11 @@ ui.onSelectNewSlot = (slotIdx, mapSizeOrScale = ui.selectedMapSize || BASE_WORLD
   audio.unlock();
   setBotModeEnabled(false);
   setP2BotModeEnabled(false);
+  gameOptions = { ...gameOptions, transparentTreesBehindPlayer: true };
+  ui.options = { ...gameOptions };
+  localStorage.setItem(OPTIONS_KEY, JSON.stringify(gameOptions));
+  sceneWorld.applyOptions(gameOptions);
+  player.setOptions(gameOptions);
   const raw = Number(mapSizeOrScale || ui.selectedMapSize) || BASE_WORLD_SIZE;
   const size = Math.max(
     BASE_WORLD_SIZE,

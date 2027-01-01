@@ -395,7 +395,7 @@ export const DEFAULT_OPTIONS = {
   disableWeatherEffects: false,
   reduceViewDistance: false,
   disableExtraLights: false,
-  transparentTreesBehindPlayer: false,
+  transparentTreesBehindPlayer: true,
   runToggle: false,
   runInBackground: true,
   soundMuted: false,
