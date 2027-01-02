@@ -1267,7 +1267,7 @@ export class SceneWorld {
       }), 1);
     });
     const sprite = new THREE.Sprite(mat);
-    const size = crop.stage === 4 ? 0.88 : 0.72;
+    const size = crop.stage === 4 || (crop.cropId === 'strawberry' && crop.stage === 3) ? 0.88 : 0.72;
     sprite.scale.set(size, size, 1);
     sprite.position.y = size * 0.5;
     return sprite;

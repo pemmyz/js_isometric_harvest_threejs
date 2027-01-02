@@ -693,7 +693,7 @@ export class PlayerActions {
     if (def.regrowDays > 0) {
       const season = this.systems.getCurrentSeason();
       const inSeason = def.seasons.includes(season.id) && season.id !== 'winter';
-      tile.crop.stage = 2;
+      tile.crop.stage = def.id === 'strawberry' ? 3 : 2;
       tile.crop.fullyGrown = false;
       tile.crop.outOfSeasonExtra = inSeason ? 0 : 1;
       tile.crop.progressDays = Math.max(0, def.growthDays - def.regrowDays);

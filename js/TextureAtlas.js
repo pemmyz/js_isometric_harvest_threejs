@@ -237,11 +237,17 @@ export class TextureAtlas {
       this._px(ctx, 8, 8, leaf, 4, 3);
       this._px(ctx, 6, 6, leaf, 4, 3);
     } else if (stage === 3) {
-      // Growing bushy plant
-      this._px(ctx, 7, 6, '#2b5e25', 2, 9);
-      this._px(ctx, 3, 7, leaf, 10, 6);
-      this._px(ctx, 5, 4, leaf, 6, 4);
-      this._px(ctx, 6, 6, '#87d46c', 3, 2);
+      if (cropId === 'strawberry') {
+        // Full strawberry bush without ripe red berries
+        this._px(ctx, 4, 5, leaf, 8, 9);
+        this._px(ctx, 5, 3, leaf, 6, 3);
+      } else {
+        // Growing bushy plant
+        this._px(ctx, 7, 6, '#2b5e25', 2, 9);
+        this._px(ctx, 3, 7, leaf, 10, 6);
+        this._px(ctx, 5, 4, leaf, 6, 4);
+        this._px(ctx, 6, 6, '#87d46c', 3, 2);
+      }
     } else {
       // Mature crop (stage 4)
       if (cropId === 'corn') {
